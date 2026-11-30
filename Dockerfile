@@ -22,6 +22,10 @@ RUN GOARCH=${TARGETARCH} \
   go build -a -installsuffix cgo \
     -ldflags="-w -s -X github.com/bakito/sealed-secrets-web/pkg/version.Version=${VERSION} -X github.com/bakito/sealed-secrets-web/pkg/version.Build=${BUILD}" \
     -o sealed-secrets-web . && \
+  if ! go version -m sealed-secrets-web | grep -q "GOARCH=${TARGETARCH}"; then \
+    echo "Expected sealed-secrets-web to be built for ${TARGETARCH}" >&2; \
+    exit 1; \
+  fi && \
   upx -q sealed-secrets-web
 
 # Final application image
