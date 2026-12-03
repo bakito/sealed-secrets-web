@@ -23,6 +23,9 @@ jobs:
   build-images:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Get current date
         run: echo "curr_date=$(date --utc +%Y-%m-%dT%H:%M:%SZ)" >> $GITHUB_ENV
 
@@ -46,6 +49,25 @@ jobs:
           username: ${{ secrets.QUAY_USERNAME }}
           password: ${{ secrets.QUAY_PASSWORD }}
         if: ${{ github.event.release.tag_name != '' || github.ref == 'refs/heads/main' }}
+
+      - name: Smoke test images
+        run: |
+          set -euo pipefail
+          for PLATFORM in linux/amd64 linux/arm64; do
+            ARCH="${PLATFORM#linux/}"
+            case "${ARCH}" in
+              amd64) EXPECTED="x86-64" ;;
+              arm64) EXPECTED="ARM aarch64" ;;
+            esac
+            TAG="sealed-secrets-web:smoke-${ARCH}"
+            docker buildx build --platform "${PLATFORM}" --load --tag "${TAG}" .
+            docker run --rm --platform "${PLATFORM}" "${TAG}" --version
+            CONTAINER=$(docker create --platform "${PLATFORM}" "${TAG}")
+            docker cp "${CONTAINER}:/opt/go/sealed-secrets-web" "./smoke-${ARCH}"
+            docker rm "${CONTAINER}"
+            file "./smoke-${ARCH}" | tee /dev/stderr | grep -q "${EXPECTED}"
+            rm -f "./smoke-${ARCH}"
+          done
 
       - name: Build images ${{github.event.release.tag_name }}
         id: docker_build_release
