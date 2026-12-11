@@ -1,6 +1,6 @@
 module github.com/bakito/sealed-secrets-web
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/bitnami/sealed-secrets v0.41.2
