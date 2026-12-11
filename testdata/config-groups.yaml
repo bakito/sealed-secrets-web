@@ -1,0 +1,5 @@
+loadSecretsAllowedGroups:
+  - admins
+groupsHeader: X-Auth-Groups
+groupsTokenHeader: Authorization
+groupsClaim: roles

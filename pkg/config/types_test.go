@@ -1,9 +1,14 @@
 package config
 
 import (
+	"encoding/base64"
+	"net/http"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var testGroupsConfigFile = "../../testdata/config-groups.yaml"
 
 var _ = Describe("Types", func() {
 	Context("sanitizeWebContext", func() {
@@ -78,11 +83,143 @@ var _ = Describe("Types", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(cfg.IncludeNamespaces).Should(ContainElements("foo", "bar"))
 		})
+		It("should default the groups header and have no allowed groups", func() {
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.GroupsHeader).Should(Equal("X-Forwarded-Groups"))
+			Ω(cfg.LoadSecretsAllowedGroups).Should(BeEmpty())
+		})
+		It("should set allowed groups and header from flags", func() {
+			f.loadSecretsAllowedGroups = new(" admins, ,dev ")
+			f.groupsHeader = new("X-Auth-Groups")
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.LoadSecretsAllowedGroups).Should(Equal([]string{"admins", "dev"}))
+			Ω(cfg.GroupsHeader).Should(Equal("X-Auth-Groups"))
+		})
+		It("should read allowed groups and header from the config file", func() {
+			f.config = &testGroupsConfigFile
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.LoadSecretsAllowedGroups).Should(Equal([]string{"admins"}))
+			Ω(cfg.GroupsHeader).Should(Equal("X-Auth-Groups"))
+			Ω(cfg.GroupsTokenHeader).Should(Equal("Authorization"))
+			Ω(cfg.GroupsClaim).Should(Equal("roles"))
+		})
+		It("should default the token header to off and the claim to groups", func() {
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.GroupsTokenHeader).Should(BeEmpty())
+			Ω(cfg.GroupsClaim).Should(Equal("groups"))
+		})
+		It("should set the token header and claim from flags", func() {
+			f.groupsTokenHeader = new("X-Forwarded-Access-Token")
+			f.groupsClaim = new("roles")
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.GroupsTokenHeader).Should(Equal("X-Forwarded-Access-Token"))
+			Ω(cfg.GroupsClaim).Should(Equal("roles"))
+		})
 		It("should read the initial secrets file", func() {
 			f.initialSecretFile = &testConfigFile
 			cfg, err = parseInternal(f)
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(cfg.InitialSecret).ShouldNot(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("MayLoadSecrets", func() {
+	DescribeTable(
+		"authorizes by group",
+		func(cfg Config, header string, expected bool) {
+			h := http.Header{}
+			if header != "" {
+				h.Set("X-Forwarded-Groups", header)
+			}
+			Ω(cfg.MayLoadSecrets(h)).Should(Equal(expected))
+		},
+		Entry("unset: everyone", Config{GroupsHeader: "X-Forwarded-Groups"}, "", true),
+		Entry(
+			"allowed group",
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			"dev,admins",
+			true,
+		),
+		Entry(
+			"trim and empty entries",
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			" , admins ",
+			true,
+		),
+		Entry(
+			"other group",
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			"dev",
+			false,
+		),
+		Entry("no header", Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}}, "", false),
+		Entry(
+			"exact match only",
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			"admins-readonly,Admins",
+			false,
+		),
+		Entry(
+			"disable wins",
+			Config{DisableLoadSecrets: true, GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			"admins",
+			false,
+		),
+		Entry("disabled without groups", Config{DisableLoadSecrets: true}, "", false),
+	)
+})
+
+var _ = Describe("MayLoadSecrets with a token", func() {
+	jwt := func(payload string) string {
+		enc := base64.RawURLEncoding.EncodeToString
+		return enc([]byte(`{"alg":"none"}`)) + "." + enc([]byte(payload)) + ".sig"
+	}
+	cfg := func() Config {
+		return Config{
+			GroupsHeader:             "X-Forwarded-Groups",
+			GroupsTokenHeader:        "Authorization",
+			GroupsClaim:              "groups",
+			LoadSecretsAllowedGroups: []string{"admins"},
+		}
+	}
+
+	DescribeTable("reads the groups claim from the forwarded token",
+		func(mod func(*Config), token string, expected bool) {
+			c := cfg()
+			mod(&c)
+			h := http.Header{}
+			if token != "" {
+				h.Set(c.GroupsTokenHeader, token)
+			}
+			Ω(c.MayLoadSecrets(h)).Should(Equal(expected))
+		},
+		Entry("array claim", func(*Config) {}, "Bearer "+jwt(`{"groups":["dev","admins"]}`), true),
+		Entry("bearer prefix is case-insensitive", func(*Config) {}, "bearer "+jwt(`{"groups":["admins"]}`), true),
+		Entry("raw token without prefix", func(*Config) {}, jwt(`{"groups":["admins"]}`), true),
+		Entry("comma separated string claim", func(*Config) {}, "Bearer "+jwt(`{"groups":"dev, admins"}`), true),
+		Entry("custom claim name", func(c *Config) { c.GroupsClaim = "roles" }, "Bearer "+jwt(`{"roles":["admins"]}`), true),
+		Entry("custom token header", func(c *Config) { c.GroupsTokenHeader = "X-Forwarded-Access-Token" },
+			jwt(`{"groups":["admins"]}`), true),
+		Entry("other group", func(*Config) {}, "Bearer "+jwt(`{"groups":["dev"]}`), false),
+		Entry("claim missing", func(*Config) {}, "Bearer "+jwt(`{"sub":"x"}`), false),
+		Entry("claim of wrong type", func(*Config) {}, "Bearer "+jwt(`{"groups":42}`), false),
+		Entry("non-string array entries are ignored", func(*Config) {}, "Bearer "+jwt(`{"groups":[1,"admins"]}`), true),
+		Entry("no token", func(*Config) {}, "", false),
+		Entry("not a jwt", func(*Config) {}, "Bearer abc", false),
+		Entry("payload not base64", func(*Config) {}, "a.!!!.c", false),
+		Entry("payload not json", func(*Config) {}, "a."+base64.RawURLEncoding.EncodeToString([]byte("nope"))+".c", false),
+	)
+
+	It("ignores the groups header when a token header is configured", func() {
+		c := cfg()
+		h := http.Header{}
+		h.Set("X-Forwarded-Groups", "admins")
+		Ω(c.MayLoadSecrets(h)).Should(BeFalse())
 	})
 })

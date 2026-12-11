@@ -141,6 +141,45 @@ var _ = Describe("Main", func() {
 }`, name, namespace)))
 		})
 
+		Context("loading secrets is restricted to groups", func() {
+			get := func(path, groups string) int {
+				router = setupRouter(coreClient, alpha1Client, cfg, nil)
+				w = httptest.NewRecorder()
+				req, _ := http.NewRequest(http.MethodGet, path, http.NoBody)
+				if groups != "" {
+					req.Header.Set("X-Forwarded-Groups", groups)
+				}
+				router.ServeHTTP(w, req)
+				return w.Code
+			}
+			BeforeEach(func() {
+				cfg.GroupsHeader = "X-Forwarded-Groups"
+				cfg.LoadSecretsAllowedGroups = []string{"admins"}
+			})
+			It("rejects callers outside the groups on both secret endpoints", func() {
+				Ω(get("/api/secrets", "dev")).Should(Equal(http.StatusForbidden))
+				Ω(get("/api/secret/ns/name", "")).Should(Equal(http.StatusForbidden))
+			})
+			It("allows callers in an allowed group", func() {
+				alpha1Client.EXPECT().SealedSecrets("").Return(ssClient)
+				ssClient.EXPECT().List(gomock.Any(), gomock.Any()).Return(&v1alpha1.SealedSecretList{}, nil)
+				Ω(get("/api/secrets", "admins")).Should(Equal(http.StatusOK))
+			})
+			It("does not restrict other endpoints", func() {
+				Ω(get("/api/version", "dev")).Should(Equal(http.StatusOK))
+				w = httptest.NewRecorder()
+				req, _ := http.NewRequest(http.MethodPost, "/api/dencode", http.NoBody)
+				router.ServeHTTP(w, req)
+				Ω(w.Code).ShouldNot(Equal(http.StatusForbidden))
+			})
+			It("reports the caller's capability", func() {
+				Ω(get("/api/capabilities", "dev")).Should(Equal(http.StatusOK))
+				Ω(w.Body.String()).Should(Equal(`{"loadSecrets":false}`))
+				Ω(get("/api/capabilities", "admins")).Should(Equal(http.StatusOK))
+				Ω(w.Body.String()).Should(Equal(`{"loadSecrets":true}`))
+			})
+		})
+
 		It("secrets endpoints are disabled", func() {
 			cfg.DisableLoadSecrets = true
 			router = setupRouter(coreClient, alpha1Client, cfg, nil)

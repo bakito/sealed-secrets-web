@@ -10,6 +10,18 @@ includeLocalNamespaceOnly: false
 # -- If set to true secrets cannot be read from this tool, only seal new ones
 disableLoadSecrets: true
 
+# -- If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request.
+loadSecretsAllowedGroups: []
+
+# -- Header set by the auth proxy containing the caller's comma separated groups (empty: application default `X-Forwarded-Groups`)
+groupsHeader: ""
+
+# -- Header with a JWT forwarded by the auth proxy (e.g. `Authorization` or `X-Forwarded-Access-Token`). If set, groups are read from the token's `groupsClaim` instead of `groupsHeader`. The signature is NOT verified, so the same trusted-proxy requirement applies.
+groupsTokenHeader: ""
+
+# -- Name of the token claim containing the groups, JSON array or comma separated string (empty: application default `groups`)
+groupsClaim: ""
+
 # -- If set to true, only successfully synced SealedSecrets will be shown in the list (filters out failed/unsynced secrets)
 showOnlySyncedSecrets: false
 
