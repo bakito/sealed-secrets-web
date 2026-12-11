@@ -101,7 +101,7 @@ jobs:
 
       - name: 🔐 Install sealed-secrets-web with ${{ matrix.format }} format and cert URL
         run: |
-          helm delete sealed-secrets-web --namespace sealed-secrets-web
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
           ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} http://sealed-secrets.sealed-secrets.svc:8080/v1/cert.pem
 
       - name: 🔐 Run Tests Cert-URL
