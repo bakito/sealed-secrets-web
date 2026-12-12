@@ -7,6 +7,7 @@ helm upgrade --install sealed-secrets-web chart \
   -f testdata/e2e/e2e-values.yaml \
   --set format=${1} \
   --set sealedSecrets.certURL=${2} \
+  "${@:3}" \
   --wait=watcher \
   --timeout=1m
 
