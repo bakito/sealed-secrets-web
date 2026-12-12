@@ -52,6 +52,86 @@ helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web \
   --set disableLoadSecrets=true
 ```
 
+#### Restrict loading of existing secrets to groups
+
+With `disableLoadSecrets=false` everyone who can reach the app can list and read secrets. To limit this to specific
+groups while everyone can still seal secrets.
+
+**Setup:** the app does not authenticate anyone. An auth proxy in front of it logs the user in and passes on the
+caller's groups, either as a header or inside the token. The app is only reachable through that proxy.
+
+```mermaid
+flowchart LR
+    U["Browser"] -->|"login (OIDC)"| P["Auth proxy<br/>(oauth2-proxy / ingress)"]
+    P -->|"validates token, then forwards<br/>groups header OR token header"| A["sealed-secrets-web"]
+    A -->|"allowed group (its namespaces)"| S["Secrets list and read: 200"]
+    A -->|"other group / no groups"| D["Secrets list and read: 403"]
+    A -->|"everyone"| K["Seal, encode/decode, validate: 200"]
+```
+
+**Decision per request** (only `/api/secrets` and `/api/secret/:namespace/:name` are restricted):
+
+```mermaid
+flowchart TD
+    R["Request"] --> D1{"disableLoadSecrets?"}
+    D1 -->|yes| X["403"]
+    D1 -->|no| D2{"loadSecretsAllowedGroups set?"}
+    D2 -->|no| OK["allowed (everyone)"]
+    D2 -->|yes| D3{"groupsTokenHeader set?"}
+    D3 -->|yes| T["groups = claim of the token"]
+    D3 -->|no| H["groups = groupsHeader value"]
+    T --> D4{"any group in the allowed list?"}
+    H --> D4
+    D4 -->|no| X
+    D4 -->|yes| D5{"group limited to namespaces?"}
+    D5 -->|no| OK2["allowed (all namespaces)"]
+    D5 -->|yes| OK3["allowed, only secrets of those namespaces"]
+```
+
+Each allowed group lists the namespaces it may load secrets from; an empty list means all namespaces. If a caller is in
+several groups, their namespaces add up.
+
+```yaml
+# values.yaml
+disableLoadSecrets: false
+loadSecretsAllowedGroups:
+  platform-admins: []            # all namespaces
+  team-foo: [foo, foo-staging]   # only these namespaces
+groupsHeader: X-Auth-Request-Groups
+```
+
+```sh
+helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web -f values.yaml
+```
+
+Instead of a groups header you can pass the token itself and let the app read the groups from its claim, so nothing
+has to be remapped in the proxy:
+
+```sh
+helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web -f values.yaml \
+  --set groupsTokenHeader=Authorization \
+  --set groupsClaim=groups
+```
+
+With oauth2-proxy use `--pass-authorization-header` (ID token in `Authorization: Bearer ...`) or `--pass-access-token`
+(`X-Forwarded-Access-Token`, only useful if your access token is a JWT). The claim may be a JSON array or a comma
+separated string; nested claims are not supported. When `groupsTokenHeader` is set, `groupsHeader` is ignored.
+**The token signature is not verified** by the app; it relies on the proxy having validated it.
+
+The same can be configured with the flags `--load-secrets-allowed-groups=platform-admins,team-foo=foo:foo-staging` (comma separated, namespaces after `=` separated by `:`) and
+`--groups-header=X-Auth-Request-Groups` (default `X-Forwarded-Groups`), `--groups-token-header=Authorization` and
+`--groups-claim=groups`, or `loadSecretsAllowedGroups` / `groupsHeader` /
+`groupsTokenHeader` / `groupsClaim` in the config file. Group names are matched exactly (case-sensitive). Callers outside the groups, or without the header,
+get `403` on `/api/secrets` and `/api/secret/:namespace/:name` and do not see the "Secrets" button. Callers of a
+namespace-limited group only see the secrets of their namespaces in the list and get `403` for other namespaces.
+`disableLoadSecrets=true` still disables loading for everyone.
+
+> **Security:** the groups header (or token) is trusted input. The app does not authenticate anyone. Only use this setting if the
+> app is reachable **exclusively** through an auth proxy that overwrites or strips the header on every incoming request (this includes the token header)
+> (for example oauth2-proxy with `--set-xauthrequest` and, on ingress-nginx,
+> `nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-Groups`). Otherwise any client can send the header
+> itself. Also restrict direct access to the pod, e.g. with a NetworkPolicy.
+
 To render templates locally:
 
 ```sh

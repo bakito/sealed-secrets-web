@@ -32,6 +32,9 @@ helm install my-sealed-secrets-web bakito/sealed-secrets-web --version 3.1.9
 | disableLoadSecrets | bool | `true` | If set to true secrets cannot be read from this tool, only seal new ones |
 | extraContainers | list | `[]` | Additional containers to run in the pod |
 | fullnameOverride | string | `""` | String to fully override "sealed-secrets-web.fullname" template |
+| groupsClaim | string | `""` | Name of the token claim containing the groups, JSON array or comma separated string (empty: application default `groups`) |
+| groupsHeader | string | `""` | Header set by the auth proxy containing the caller's comma separated groups (empty: application default `X-Forwarded-Groups`) |
+| groupsTokenHeader | string | `""` | Header with a JWT forwarded by the auth proxy (e.g. `Authorization` or `X-Forwarded-Access-Token`). If set, groups are read from the token's `groupsClaim` instead of `groupsHeader`. The signature is NOT verified, so the same trusted-proxy requirement applies. |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | image.repository | string | `"ghcr.io/bakito/sealed-secrets-web"` | Repository to use |
 | image.tag | string | `nil` | Overrides the image tag (default is the chart appVersion) |
@@ -45,6 +48,7 @@ helm install my-sealed-secrets-web bakito/sealed-secrets-web --version 3.1.9
 | ingress.labels | object | `{}` | Ingress labels |
 | ingress.tls | list | `[]` | Ingress tls |
 | initialSecretFile | string | `nil` | Define you custom initial secret file |
+| loadSecretsAllowedGroups | object | `{}` | If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Each group lists the namespaces it may load from (empty list: all namespaces). Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request. |
 | nameOverride | string | `""` | String to partially override "sealed-secrets-web.fullname" template |
 | nodeSelector | object | `{}` | [Node selector] |
 | rbac.create | bool | `true` | Specifies whether rbac should be created |

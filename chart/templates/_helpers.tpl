@@ -86,6 +86,22 @@ Generate image args
 {{- if .Values.disableLoadSecrets  }}
 {{- $args = append $args "--disable-load-secrets" }}
 {{- end }}
+{{- if .Values.loadSecretsAllowedGroups }}
+{{- $groups := list }}
+{{- range $group, $namespaces := .Values.loadSecretsAllowedGroups }}
+{{- $groups = append $groups (ternary (printf "%s=%s" $group (join ":" $namespaces)) $group (not (empty $namespaces))) }}
+{{- end }}
+{{- $args = append $args (printf "--load-secrets-allowed-groups=%s" (join "," $groups)) }}
+{{- end }}
+{{- if .Values.groupsHeader }}
+{{- $args = append $args (printf "--groups-header=%s" .Values.groupsHeader) }}
+{{- end }}
+{{- if .Values.groupsTokenHeader }}
+{{- $args = append $args (printf "--groups-token-header=%s" .Values.groupsTokenHeader) }}
+{{- end }}
+{{- if .Values.groupsClaim }}
+{{- $args = append $args (printf "--groups-claim=%s" .Values.groupsClaim) }}
+{{- end }}
 {{- if .Values.showOnlySyncedSecrets  }}
 {{- $args = append $args "--show-only-synced-secrets" }}
 {{- end }}

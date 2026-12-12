@@ -20,7 +20,7 @@
         <v-toolbar-title>Sealed Secrets</v-toolbar-title>
         <v-spacer></v-spacer>
         <v-btn @click="dencode" text>Encode / Decode</v-btn>
-        {{ if eq .DisableLoadSecrets false}}<v-btn @click="loadSecrets" text>Secrets</v-btn>{{end}}
+        {{ if eq .DisableLoadSecrets false}}<v-btn v-if="canLoadSecrets" @click="loadSecrets" text>Secrets</v-btn>{{end}}
         <v-btn @click="seal" text>Seal</v-btn>
         {{ if eq .DisableValidateSecrets false}}
         <v-btn @click="validate" text>Validate</v-btn>{{end}}
@@ -117,6 +117,7 @@
       data () {
         return {
           secrets: Object,
+          canLoadSecrets: false,
           dialogVisible: false,
           message: '',
           messageType: '',
@@ -169,6 +170,10 @@
         }
       },
       mounted () {
+        {{ if eq .DisableLoadSecrets false}}axios.get('{{.WebContext}}api/capabilities')
+          .then(res => { this.canLoadSecrets = res.data.loadSecrets })
+          .catch(() => {}) // stay hidden if the check fails
+        {{end}}
         this.editor1 = window.ace.edit('editor1')
         this.editor1.setValue(this.editor1Content, 1)
         this.editor1.setOptions(this.options)

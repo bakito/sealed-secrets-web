@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +31,13 @@ func parseInternal(f *flags) (*Config, error) {
 		DisableLoadSecrets:    *f.disableLoadSecrets,
 		ShowOnlySyncedSecrets: *f.showOnlySyncedSecrets,
 		UseRegex:              *f.useRegex,
+		GroupsHeader:          *f.groupsHeader,
+		GroupsTokenHeader:     *f.groupsTokenHeader,
+		GroupsClaim:           *f.groupsClaim,
+	}
+
+	if *f.loadSecretsAllowedGroups != "" {
+		cfg.LoadSecretsAllowedGroups = ParseGroupNamespaces(*f.loadSecretsAllowedGroups)
 	}
 
 	if *f.kubesealArgs != "" {
@@ -130,11 +139,20 @@ func sanitizeWebContext(cfg *Config) string {
 }
 
 type Config struct {
-	Web                    Web              `yaml:"web"`
-	FieldFilter            *FieldFilter     `yaml:"fieldFilter,omitempty"`
-	PrintVersion           bool             `yaml:"printVersion"`
-	DisableLoadSecrets     bool             `yaml:"disableLoadSecrets"`
-	ShowOnlySyncedSecrets  bool             `yaml:"showOnlySyncedSecrets"`
+	Web                   Web          `yaml:"web"`
+	FieldFilter           *FieldFilter `yaml:"fieldFilter,omitempty"`
+	PrintVersion          bool         `yaml:"printVersion"`
+	DisableLoadSecrets    bool         `yaml:"disableLoadSecrets"`
+	ShowOnlySyncedSecrets bool         `yaml:"showOnlySyncedSecrets"`
+	// LoadSecretsAllowedGroups restricts loading of existing secrets to callers in these groups (unset: everyone).
+	// The value lists the namespaces the group may load from (empty: all namespaces).
+	LoadSecretsAllowedGroups map[string][]string `yaml:"loadSecretsAllowedGroups"`
+	// GroupsHeader names the header set by a trusted auth proxy carrying the caller's comma separated groups.
+	GroupsHeader string `yaml:"groupsHeader"`
+	// GroupsTokenHeader, if set, names the header carrying a JWT (e.g. Authorization or X-Forwarded-Access-Token)
+	// forwarded by a trusted auth proxy; groups are then read from its GroupsClaim instead of GroupsHeader.
+	GroupsTokenHeader      string           `yaml:"groupsTokenHeader"`
+	GroupsClaim            string           `yaml:"groupsClaim"`
 	IncludeNamespaces      []string         `yaml:"includeNamespaces"`
 	ExcludeNamespaces      []string         `yaml:"excludeNamespaces"`
 	IncludeNamespacesRegex []*regexp.Regexp `yaml:"-"`
@@ -144,6 +162,75 @@ type Config struct {
 	InitialSecret          string           `yaml:"initialSecret"`
 	Ctx                    context.Context  `yaml:"-"` //nolint:containedctx
 }
+
+// SplitGroups splits a comma separated group list, trimming spaces and dropping empty entries.
+func SplitGroups(s string) []string {
+	var groups []string
+	for g := range strings.SplitSeq(s, ",") {
+		if g = strings.TrimSpace(g); g != "" {
+			groups = append(groups, g)
+		}
+	}
+	return groups
+}
+
+// ParseGroupNamespaces parses "group,group2=ns1:ns2" into a group to namespaces map (no namespaces: all namespaces).
+func ParseGroupNamespaces(s string) map[string][]string {
+	groups := make(map[string][]string)
+	for entry := range strings.SplitSeq(s, ",") {
+		group, namespaces, _ := strings.Cut(entry, "=")
+		if group = strings.TrimSpace(group); group == "" {
+			continue
+		}
+		groups[group] = nil
+		for ns := range strings.SplitSeq(namespaces, ":") {
+			if ns = strings.TrimSpace(ns); ns != "" {
+				groups[group] = append(groups[group], ns)
+			}
+		}
+	}
+	return groups
+}
+
+// LoadAccess describes which namespaces a caller may load secrets from.
+type LoadAccess struct {
+	All        bool
+	Namespaces []string
+}
+
+// Any reports whether the caller may load secrets at all.
+func (a LoadAccess) Any() bool { return a.All || len(a.Namespaces) > 0 }
+
+// Allows reports whether the caller may load secrets from the namespace.
+func (a LoadAccess) Allows(namespace string) bool {
+	return a.All || slices.Contains(a.Namespaces, namespace)
+}
+
+// LoadAccess returns what the caller (identified by the groups header or token) may load. No allowed groups
+// configured means everyone, unless loading is disabled globally. Several matching groups add up.
+func (c *Config) LoadAccess(h http.Header) LoadAccess {
+	if c.DisableLoadSecrets {
+		return LoadAccess{}
+	}
+	if len(c.LoadSecretsAllowedGroups) == 0 {
+		return LoadAccess{All: true}
+	}
+	var access LoadAccess
+	for _, g := range c.callerGroups(h) {
+		namespaces, ok := c.LoadSecretsAllowedGroups[g]
+		if !ok {
+			continue
+		}
+		if len(namespaces) == 0 {
+			return LoadAccess{All: true}
+		}
+		access.Namespaces = append(access.Namespaces, namespaces...)
+	}
+	return access
+}
+
+// MayLoadSecrets reports whether the caller may load secrets from at least one namespace.
+func (c *Config) MayLoadSecrets(h http.Header) bool { return c.LoadAccess(h).Any() }
 
 type Web struct {
 	Port    int    `yaml:"port"`
@@ -168,6 +255,10 @@ func (ss SealedSecrets) String() string {
 type flags struct {
 	disableLoadSecrets            *bool
 	showOnlySyncedSecrets         *bool
+	loadSecretsAllowedGroups      *string
+	groupsHeader                  *string
+	groupsTokenHeader             *string
+	groupsClaim                   *string
 	enableWebLogs                 *bool
 	includeNamespaces             *string
 	excludeNamespaces             *string
@@ -195,6 +286,26 @@ func newFlags() *flags {
 			"show-only-synced-secrets",
 			false,
 			"Show only successfully synced SealedSecrets in the list (filters out failed/unsynced secrets)",
+		),
+		loadSecretsAllowedGroups: flag.String(
+			"load-secrets-allowed-groups",
+			"",
+			"Optional comma separated groups allowed to load existing secrets, each optionally limited to namespaces: group,group2=ns1:ns2",
+		),
+		groupsHeader: flag.String(
+			"groups-header",
+			"X-Forwarded-Groups",
+			"Header set by a trusted auth proxy containing the caller's comma separated groups",
+		),
+		groupsTokenHeader: flag.String(
+			"groups-token-header",
+			"",
+			"Header with a JWT forwarded by a trusted auth proxy (e.g. Authorization); if set, groups are read from the token claim instead of groups-header. The token signature is not verified",
+		),
+		groupsClaim: flag.String(
+			"groups-claim",
+			"groups",
+			"Name of the token claim containing the groups (array or comma separated string)",
 		),
 		enableWebLogs: flag.Bool("enable-web-logs", false, "Enable web logs"),
 		includeNamespaces: flag.String(

@@ -101,7 +101,7 @@ jobs:
 
       - name: 🔐 Install sealed-secrets-web with ${{ matrix.format }} format and cert URL
         run: |
-          helm delete sealed-secrets-web --namespace sealed-secrets-web
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
           ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} http://sealed-secrets.sealed-secrets.svc:8080/v1/cert.pem
 
       - name: 🔐 Run Tests Cert-URL
@@ -124,3 +124,21 @@ jobs:
         run: |
           echo "Step 'Run Tests Cert-URL' failed: Check 'Run Tests Cert-URL' and 'Print logsCert-URL' as well as the job summary for errors"
           exit 1
+
+      - name: 👥 Install sealed-secrets-web with group-gated secret loading (header)
+        run: |
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/e2e-values-groups.yaml
+
+      - name: 👥 Run Tests group-gated secret loading (header)
+        working-directory: testdata/e2e
+        run: ./runTestLoadSecretsGroups.sh header
+
+      - name: 👥 Install sealed-secrets-web with group-gated secret loading (token)
+        run: |
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/e2e-values-groups.yaml --set groupsTokenHeader=Authorization
+
+      - name: 👥 Run Tests group-gated secret loading (token)
+        working-directory: testdata/e2e
+        run: ./runTestLoadSecretsGroups.sh token
