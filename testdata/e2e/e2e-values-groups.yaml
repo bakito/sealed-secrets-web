@@ -1,0 +1,4 @@
+disableLoadSecrets: false
+loadSecretsAllowedGroups:
+  admins: []
+  dev: [team-a]

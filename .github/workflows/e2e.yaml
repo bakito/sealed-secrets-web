@@ -128,7 +128,7 @@ jobs:
       - name: 👥 Install sealed-secrets-web with group-gated secret loading (header)
         run: |
           helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
-          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" --set disableLoadSecrets=false --set loadSecretsAllowedGroups={admins}
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/e2e-values-groups.yaml
 
       - name: 👥 Run Tests group-gated secret loading (header)
         working-directory: testdata/e2e
@@ -137,7 +137,7 @@ jobs:
       - name: 👥 Install sealed-secrets-web with group-gated secret loading (token)
         run: |
           helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
-          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" --set disableLoadSecrets=false --set loadSecretsAllowedGroups={admins} --set groupsTokenHeader=Authorization
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/e2e-values-groups.yaml --set groupsTokenHeader=Authorization
 
       - name: 👥 Run Tests group-gated secret loading (token)
         working-directory: testdata/e2e

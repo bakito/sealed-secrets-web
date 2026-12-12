@@ -87,7 +87,11 @@ Generate image args
 {{- $args = append $args "--disable-load-secrets" }}
 {{- end }}
 {{- if .Values.loadSecretsAllowedGroups }}
-{{- $args = append $args (printf "--load-secrets-allowed-groups=%s" (join "," .Values.loadSecretsAllowedGroups)) }}
+{{- $groups := list }}
+{{- range $group, $namespaces := .Values.loadSecretsAllowedGroups }}
+{{- $groups = append $groups (ternary (printf "%s=%s" $group (join ":" $namespaces)) $group (not (empty $namespaces))) }}
+{{- end }}
+{{- $args = append $args (printf "--load-secrets-allowed-groups=%s" (join "," $groups)) }}
 {{- end }}
 {{- if .Values.groupsHeader }}
 {{- $args = append $args (printf "--groups-header=%s" .Values.groupsHeader) }}

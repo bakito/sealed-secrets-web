@@ -1,6 +1,7 @@
 # sealed-secrets-web
 
-![Version: 3.1.9](https://img.shields.io/badge/Version-3.1.9-informational?style=flat-square) ![AppVersion: v3.1.9](https://img.shields.io/badge/AppVersion-v3.1.9-informational?style=flat-square)
+
+![Version: 3.1.9](https://img.shields.io/badge/Version-3.1.9-informational?style=flat-square) ![AppVersion: v3.1.9](https://img.shields.io/badge/AppVersion-v3.1.9-informational?style=flat-square) 
 
 A web interface for Sealed Secrets by Bitnami.
 
@@ -48,7 +49,7 @@ helm install my-sealed-secrets-web bakito/sealed-secrets-web --version 3.1.9
 | ingress.labels | object | `{}` | Ingress labels |
 | ingress.tls | list | `[]` | Ingress tls |
 | initialSecretFile | string | `nil` | Define you custom initial secret file |
-| loadSecretsAllowedGroups | list | `[]` | If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request. |
+| loadSecretsAllowedGroups | object | `{}` | If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Each group lists the namespaces it may load from (empty list: all namespaces). Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request. |
 | nameOverride | string | `""` | String to partially override "sealed-secrets-web.fullname" template |
 | nodeSelector | object | `{}` | [Node selector] |
 | rbac.create | bool | `true` | Specifies whether rbac should be created |

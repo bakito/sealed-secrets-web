@@ -10,8 +10,8 @@ includeLocalNamespaceOnly: false
 # -- If set to true secrets cannot be read from this tool, only seal new ones
 disableLoadSecrets: true
 
-# -- If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request.
-loadSecretsAllowedGroups: []
+# -- If set (and disableLoadSecrets is false), only callers in one of these groups can load existing secrets. Each group lists the namespaces it may load from (empty list: all namespaces). Groups are read from `groupsHeader`, which MUST be set by a trusted auth proxy that overwrites it on every request.
+loadSecretsAllowedGroups: {}
 
 # -- Header set by the auth proxy containing the caller's comma separated groups (empty: application default `X-Forwarded-Groups`)
 groupsHeader: ""

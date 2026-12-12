@@ -90,18 +90,20 @@ var _ = Describe("Types", func() {
 			Ω(cfg.LoadSecretsAllowedGroups).Should(BeEmpty())
 		})
 		It("should set allowed groups and header from flags", func() {
-			f.loadSecretsAllowedGroups = new(" admins, ,dev ")
+			f.loadSecretsAllowedGroups = new(" admins, ,dev = ns-a:ns-b: ")
 			f.groupsHeader = new("X-Auth-Groups")
 			cfg, err = parseInternal(f)
 			Ω(err).ShouldNot(HaveOccurred())
-			Ω(cfg.LoadSecretsAllowedGroups).Should(Equal([]string{"admins", "dev"}))
+			Ω(cfg.LoadSecretsAllowedGroups).Should(Equal(map[string][]string{"admins": nil, "dev": {"ns-a", "ns-b"}}))
 			Ω(cfg.GroupsHeader).Should(Equal("X-Auth-Groups"))
 		})
 		It("should read allowed groups and header from the config file", func() {
 			f.config = &testGroupsConfigFile
 			cfg, err = parseInternal(f)
 			Ω(err).ShouldNot(HaveOccurred())
-			Ω(cfg.LoadSecretsAllowedGroups).Should(Equal([]string{"admins"}))
+			Ω(cfg.LoadSecretsAllowedGroups).Should(HaveLen(2))
+			Ω(cfg.LoadSecretsAllowedGroups["admins"]).Should(BeEmpty())
+			Ω(cfg.LoadSecretsAllowedGroups["dev"]).Should(Equal([]string{"team-a"}))
 			Ω(cfg.GroupsHeader).Should(Equal("X-Auth-Groups"))
 			Ω(cfg.GroupsTokenHeader).Should(Equal("Authorization"))
 			Ω(cfg.GroupsClaim).Should(Equal("roles"))
@@ -142,37 +144,90 @@ var _ = Describe("MayLoadSecrets", func() {
 		Entry("unset: everyone", Config{GroupsHeader: "X-Forwarded-Groups"}, "", true),
 		Entry(
 			"allowed group",
-			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: map[string][]string{"admins": nil}},
 			"dev,admins",
 			true,
 		),
 		Entry(
 			"trim and empty entries",
-			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: map[string][]string{"admins": nil}},
 			" , admins ",
 			true,
 		),
 		Entry(
 			"other group",
-			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: map[string][]string{"admins": nil}},
 			"dev",
 			false,
 		),
-		Entry("no header", Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}}, "", false),
+		Entry(
+			"no header",
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: map[string][]string{"admins": nil}},
+			"",
+			false,
+		),
 		Entry(
 			"exact match only",
-			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			Config{GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: map[string][]string{"admins": nil}},
 			"admins-readonly,Admins",
 			false,
 		),
 		Entry(
 			"disable wins",
-			Config{DisableLoadSecrets: true, GroupsHeader: "X-Forwarded-Groups", LoadSecretsAllowedGroups: []string{"admins"}},
+			Config{
+				DisableLoadSecrets:       true,
+				GroupsHeader:             "X-Forwarded-Groups",
+				LoadSecretsAllowedGroups: map[string][]string{"admins": nil},
+			},
 			"admins",
 			false,
 		),
 		Entry("disabled without groups", Config{DisableLoadSecrets: true}, "", false),
 	)
+})
+
+var _ = Describe("LoadAccess", func() {
+	cfg := Config{
+		GroupsHeader: "X-Forwarded-Groups",
+		LoadSecretsAllowedGroups: map[string][]string{
+			"admins": nil,
+			"dev":    {"ns-a", "ns-b"},
+			"qa":     {"ns-b", "ns-c"},
+		},
+	}
+	access := func(groups string) LoadAccess {
+		h := http.Header{}
+		h.Set("X-Forwarded-Groups", groups)
+		return cfg.LoadAccess(h)
+	}
+
+	It("gives a group with no namespaces access to all of them", func() {
+		a := access("admins")
+		Ω(a.All).Should(BeTrue())
+		Ω(a.Allows("anything")).Should(BeTrue())
+	})
+	It("limits a group to its namespaces", func() {
+		a := access("dev")
+		Ω(a.Any()).Should(BeTrue())
+		Ω(a.Allows("ns-a")).Should(BeTrue())
+		Ω(a.Allows("ns-c")).Should(BeFalse())
+		Ω(a.Allows("")).Should(BeFalse())
+	})
+	It("adds up the namespaces of several groups", func() {
+		a := access("dev,qa")
+		Ω(a.Allows("ns-a")).Should(BeTrue())
+		Ω(a.Allows("ns-c")).Should(BeTrue())
+		Ω(a.Allows("ns-d")).Should(BeFalse())
+	})
+	It("lets one unrestricted group win over a restricted one", func() {
+		Ω(access("dev,admins").All).Should(BeTrue())
+	})
+	It("gives unknown groups nothing", func() {
+		Ω(access("ops").Any()).Should(BeFalse())
+	})
+	It("parses group namespace lists", func() {
+		Ω(ParseGroupNamespaces("a, b=x:y ,=z,c=")).Should(Equal(map[string][]string{"a": nil, "b": {"x", "y"}, "c": nil}))
+	})
 })
 
 var _ = Describe("MayLoadSecrets with a token", func() {
@@ -185,7 +240,7 @@ var _ = Describe("MayLoadSecrets with a token", func() {
 			GroupsHeader:             "X-Forwarded-Groups",
 			GroupsTokenHeader:        "Authorization",
 			GroupsClaim:              "groups",
-			LoadSecretsAllowedGroups: []string{"admins"},
+			LoadSecretsAllowedGroups: map[string][]string{"admins": nil},
 		}
 	}
 

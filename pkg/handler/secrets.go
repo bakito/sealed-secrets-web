@@ -305,6 +305,11 @@ func (h *SecretsHandler) AllSecrets(c *gin.Context) {
 		return
 	}
 
+	// Only show secrets from the namespaces the caller may load
+	if access := h.config.LoadAccess(c.Request.Header); !access.All {
+		sec = slices.DeleteFunc(sec, func(s Secret) bool { return !access.Allows(s.Namespace) })
+	}
+
 	// Successful response with the list of secrets
 	c.JSON(http.StatusOK, gin.H{"secrets": sec})
 }

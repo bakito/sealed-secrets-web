@@ -37,7 +37,7 @@ func parseInternal(f *flags) (*Config, error) {
 	}
 
 	if *f.loadSecretsAllowedGroups != "" {
-		cfg.LoadSecretsAllowedGroups = SplitGroups(*f.loadSecretsAllowedGroups)
+		cfg.LoadSecretsAllowedGroups = ParseGroupNamespaces(*f.loadSecretsAllowedGroups)
 	}
 
 	if *f.kubesealArgs != "" {
@@ -145,7 +145,8 @@ type Config struct {
 	DisableLoadSecrets    bool         `yaml:"disableLoadSecrets"`
 	ShowOnlySyncedSecrets bool         `yaml:"showOnlySyncedSecrets"`
 	// LoadSecretsAllowedGroups restricts loading of existing secrets to callers in these groups (unset: everyone).
-	LoadSecretsAllowedGroups []string `yaml:"loadSecretsAllowedGroups"`
+	// The value lists the namespaces the group may load from (empty: all namespaces).
+	LoadSecretsAllowedGroups map[string][]string `yaml:"loadSecretsAllowedGroups"`
 	// GroupsHeader names the header set by a trusted auth proxy carrying the caller's comma separated groups.
 	GroupsHeader string `yaml:"groupsHeader"`
 	// GroupsTokenHeader, if set, names the header carrying a JWT (e.g. Authorization or X-Forwarded-Access-Token)
@@ -173,19 +174,63 @@ func SplitGroups(s string) []string {
 	return groups
 }
 
-// MayLoadSecrets reports whether the caller (identified by the groups header or token) may load existing secrets.
-// An empty allowed-groups list means everyone, unless loading is disabled globally.
-func (c *Config) MayLoadSecrets(h http.Header) bool {
+// ParseGroupNamespaces parses "group,group2=ns1:ns2" into a group to namespaces map (no namespaces: all namespaces).
+func ParseGroupNamespaces(s string) map[string][]string {
+	groups := make(map[string][]string)
+	for entry := range strings.SplitSeq(s, ",") {
+		group, namespaces, _ := strings.Cut(entry, "=")
+		if group = strings.TrimSpace(group); group == "" {
+			continue
+		}
+		groups[group] = nil
+		for ns := range strings.SplitSeq(namespaces, ":") {
+			if ns = strings.TrimSpace(ns); ns != "" {
+				groups[group] = append(groups[group], ns)
+			}
+		}
+	}
+	return groups
+}
+
+// LoadAccess describes which namespaces a caller may load secrets from.
+type LoadAccess struct {
+	All        bool
+	Namespaces []string
+}
+
+// Any reports whether the caller may load secrets at all.
+func (a LoadAccess) Any() bool { return a.All || len(a.Namespaces) > 0 }
+
+// Allows reports whether the caller may load secrets from the namespace.
+func (a LoadAccess) Allows(namespace string) bool {
+	return a.All || slices.Contains(a.Namespaces, namespace)
+}
+
+// LoadAccess returns what the caller (identified by the groups header or token) may load. No allowed groups
+// configured means everyone, unless loading is disabled globally. Several matching groups add up.
+func (c *Config) LoadAccess(h http.Header) LoadAccess {
 	if c.DisableLoadSecrets {
-		return false
+		return LoadAccess{}
 	}
 	if len(c.LoadSecretsAllowedGroups) == 0 {
-		return true
+		return LoadAccess{All: true}
 	}
-	return slices.ContainsFunc(c.callerGroups(h), func(g string) bool {
-		return slices.Contains(c.LoadSecretsAllowedGroups, g)
-	})
+	var access LoadAccess
+	for _, g := range c.callerGroups(h) {
+		namespaces, ok := c.LoadSecretsAllowedGroups[g]
+		if !ok {
+			continue
+		}
+		if len(namespaces) == 0 {
+			return LoadAccess{All: true}
+		}
+		access.Namespaces = append(access.Namespaces, namespaces...)
+	}
+	return access
 }
+
+// MayLoadSecrets reports whether the caller may load secrets from at least one namespace.
+func (c *Config) MayLoadSecrets(h http.Header) bool { return c.LoadAccess(h).Any() }
 
 type Web struct {
 	Port    int    `yaml:"port"`
@@ -245,7 +290,7 @@ func newFlags() *flags {
 		loadSecretsAllowedGroups: flag.String(
 			"load-secrets-allowed-groups",
 			"",
-			"Optional comma separated list of groups allowed to load existing secrets (groups are read from groups-header)",
+			"Optional comma separated groups allowed to load existing secrets, each optionally limited to namespaces: group,group2=ns1:ns2",
 		),
 		groupsHeader: flag.String(
 			"groups-header",

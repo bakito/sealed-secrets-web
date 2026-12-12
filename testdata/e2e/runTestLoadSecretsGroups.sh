@@ -1,6 +1,6 @@
 #!/bin/bash
 # arg 1 mode: header | token
-# Expects the chart to be installed with loadSecretsAllowedGroups=admins (see e2e.yaml).
+# Expects the chart to be installed with testdata/e2e/e2e-values-groups.yaml (see e2e.yaml).
 set -e
 
 MODE="${1:?mode header|token}"
@@ -19,10 +19,11 @@ expect() { # expected actual description
 
 case "${MODE}" in
   header) H=X-Forwarded-Groups
-          allowed=("${H}: dev, admins") denied=("${H}: dev") ;;
+          allowed=("${H}: ops, admins") scoped="${H}: dev" denied=("${H}: ops") ;;
   token)  H=Authorization
-          allowed=("${H}: Bearer $(jwt '{"groups":["dev","admins"]}')")
-          denied=("${H}: Bearer $(jwt '{"groups":["dev"]}')" "${H}: Bearer garbage" "X-Forwarded-Groups: admins") ;;
+          allowed=("${H}: Bearer $(jwt '{"groups":["ops","admins"]}')")
+          scoped="${H}: Bearer $(jwt '{"groups":["dev"]}')"
+          denied=("${H}: Bearer $(jwt '{"groups":["ops"]}')" "${H}: Bearer garbage" "X-Forwarded-Groups: admins") ;;
   *) echo "unknown mode ${MODE}"; exit 2 ;;
 esac
 
@@ -36,6 +37,13 @@ done
 # allowed callers pass the gate; the result itself depends on the cluster, so only "not 403"
 code="$(status secrets -H "${allowed[0]}")"
 [ "${code}" != "403" ] && echo "OK: /secrets allowed for member (${code})" || { echo "FAIL: /secrets denied for member"; fail=1; }
+
+# a group limited to namespaces only gets those (not 403 inside, 403 outside)
+code="$(status secret/team-a/x -H "${scoped}")"
+[ "${code}" != "403" ] && echo "OK: scoped group may load from its namespace (${code})" || { echo "FAIL: scoped group denied in its namespace"; fail=1; }
+expect 403 "$(status secret/other/x -H "${scoped}")" "scoped group is denied in other namespaces"
+code="$(status secrets -H "${scoped}")"
+[ "${code}" != "403" ] && echo "OK: scoped group may list secrets (${code})" || { echo "FAIL: scoped group denied listing"; fail=1; }
 
 expect '{"loadSecrets":false}' "$(curl -s --noproxy '*' ${URL}/capabilities)" "capabilities false without credentials"
 expect '{"loadSecrets":true}' "$(curl -s --noproxy '*' -H "${allowed[0]}" ${URL}/capabilities)" "capabilities true for member"
