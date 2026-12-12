@@ -1,16 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "customManagers": [
-    {
-      "customType": "regex",
-      "datasourceTemplate": "go",
-      "description": "Update toolbox tools in .toolbox.mk",
-      "managerFilePatterns": [
-        ".toolbox.mk"
-      ],
-      "matchStrings": [
-        "# renovate: packageName=(?<packageName>.+?)\\s+.+?_VERSION \\?= (?<currentValue>.+?)\\s"
-      ]
-    }
+  "extends": [
+    "customManagers:makefileVersions"
   ]
 }
