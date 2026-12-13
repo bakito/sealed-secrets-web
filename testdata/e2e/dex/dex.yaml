@@ -1,0 +1,131 @@
+# dex with two static users. Rendered by setup.sh (envsubst).
+#   alice@example.com / password -> group admins
+#   bob@example.com   / password -> group users
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  namespace: dex
+data:
+  config.yaml: |
+    issuer: ${DEX_ISSUER}
+    storage:
+      type: memory
+    web:
+      https: 0.0.0.0:${DEX_PORT}
+      tlsCert: /certs/tls.crt
+      tlsKey: /certs/tls.key
+    oauth2:
+      skipApprovalScreen: true
+      # allows the password grant used by token.sh
+      passwordConnector: local
+    enablePasswordDB: true
+    staticClients:
+      - id: ${DEX_CLIENT_ID}
+        name: sealed-secrets-web
+        secret: ${DEX_CLIENT_SECRET}
+        redirectURIs:
+          - ${PROXY_URL}/oauth2/callback
+    staticPasswords:
+      # the hash is the bcrypt hash of "password"
+      - email: alice@example.com
+        username: alice
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        userID: 6f0c1c5e-0a1f-4a6b-9d0b-0000000a11ce
+        groups: [admins]
+      - email: bob@example.com
+        username: bob
+        hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+        userID: 6f0c1c5e-0a1f-4a6b-9d0b-000000000b0b
+        groups: [users]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: dex
+  template:
+    metadata:
+      labels:
+        app: dex
+    spec:
+      # on the node network, so the kube-apiserver and the host (kind port mapping) reach dex on 127.0.0.1
+      hostNetwork: true
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: dex
+          image: ghcr.io/dexidp/dex:v2.46.1
+          args: ["dex", "serve", "/etc/dex/config.yaml"]
+          ports:
+            - name: https
+              containerPort: ${DEX_PORT}
+          readinessProbe:
+            httpGet:
+              path: /dex/healthz
+              port: https
+              scheme: HTTPS
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+            - name: certs
+              mountPath: /certs
+      volumes:
+        - name: config
+          configMap:
+            name: dex
+        - name: certs
+          secret:
+            secretName: dex-tls
+---
+# in-cluster access: CoreDNS rewrites ${DEX_HOST} to this service
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: dex
+spec:
+  selector:
+    app: dex
+  ports:
+    - name: https
+      port: ${DEX_PORT}
+      targetPort: https
+---
+# alice (admins) is cluster-admin, bob (users) may only view
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dex-admins
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: oidc:admins
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dex-users
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: oidc:users

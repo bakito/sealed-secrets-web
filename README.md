@@ -190,14 +190,39 @@ curl --request POST 'https://<SEALED_SECRETS_WEB_BASE_URL>/api/validate' \
 
 ## Development
 
-For development, we are using a local Kubernetes cluster using kind. When the cluster is created we install **Sealed
-Secrets** using Helm:
+For development, we are using a local Kubernetes cluster using kind. The script creates the cluster with
+[dex](https://dexidp.io) as OIDC authentication provider, installs **Sealed Secrets** using Helm, builds
+**Sealed Secrets Web** from your working tree and installs it behind an
+[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/). Run it again to rebuild and redeploy:
 
 ```sh
-./run_local.sh
+./run-local.sh
 ```
 
-Access the interface via http://localhost/ssw
+- http://localhost:4180 Sealed Secrets Web with dex login
+- http://localhost:8080 Sealed Secrets Web directly, without proxy / login
+
+| User                | Password   | Group    | Cluster (RBAC) | Sealed Secrets Web                  |
+|---------------------|------------|----------|----------------|-------------------------------------|
+| `alice@example.com` | `password` | `admins` | cluster-admin  | load secrets of all namespaces      |
+| `bob@example.com`   | `password` | `users`  | view           | load secrets of namespace `default` |
+
+- `./testdata/e2e/dex/kubectl.sh alice auth whoami` runs kubectl as a dex user
+- `./testdata/e2e/dex/token.sh bob` prints an ID token, e.g. for `curl -H "Authorization: Bearer ..."`
+- `./testdata/e2e/runTestDex.sh` runs the e2e tests against the setup
+
+The issuer `https://dex.127.0.0.1.nip.io:5556/dex` needs a DNS resolver that answers `nip.io` names with `127.0.0.1`
+(some routers block this as DNS rebinding).
+
+### Cleanup
+
+```bash
+./cleanup-local.sh
+```
+
+This deletes the kind cluster `e2e` (dex, oauth2-proxy, sealed-secrets and sealed-secrets-web run inside it), the
+generated certificates in `testdata/e2e/dex/.certs` and the kubeconfig users created by `kubectl.sh`. The `kind-e2e`
+context is removed with the cluster; switch back to your previous one with `kubectl config use-context <name>`.
 
 ## Traefik
 

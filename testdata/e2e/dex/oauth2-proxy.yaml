@@ -1,0 +1,72 @@
+# oauth2-proxy in front of sealed-secrets-web, logging in with dex. Rendered by setup.sh (envsubst).
+# Forwards the ID token (Authorization) and X-Forwarded-Groups to sealed-secrets-web.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy
+  namespace: dex
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: oauth2-proxy
+  template:
+    metadata:
+      labels:
+        app: oauth2-proxy
+    spec:
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+          args:
+            - --http-address=0.0.0.0:4180
+            - --provider=oidc
+            - --oidc-issuer-url=${DEX_ISSUER}
+            - --provider-ca-file=/certs/ca.crt
+            - --client-id=${DEX_CLIENT_ID}
+            - --client-secret=${DEX_CLIENT_SECRET}
+            - --redirect-url=${PROXY_URL}/oauth2/callback
+            - --scope=openid email profile groups
+            - --email-domain=*
+            - --cookie-secret=0123456789abcdef0123456789abcdef
+            - --cookie-secure=false
+            - --skip-provider-button=true
+            # dex shows its approval screen on "force" (default) even with skipApprovalScreen
+            - --approval-prompt=auto
+            - --upstream=http://sealed-secrets-web.sealed-secrets-web.svc.cluster.local:80
+            # forward the ID token as "Authorization: Bearer ..." to sealed-secrets-web
+            - --pass-authorization-header=true
+            # accept dex ID tokens sent as bearer token (curl / e2e tests) instead of the login cookie
+            - --skip-jwt-bearer-tokens=true
+          ports:
+            - name: http
+              containerPort: 4180
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+          volumeMounts:
+            - name: ca
+              mountPath: /certs
+      volumes:
+        - name: ca
+          secret:
+            secretName: dex-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oauth2-proxy
+  namespace: dex
+spec:
+  type: NodePort
+  selector:
+    app: oauth2-proxy
+  ports:
+    - name: http
+      port: 4180
+      targetPort: http
+      nodePort: 30180

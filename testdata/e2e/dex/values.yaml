@@ -1,0 +1,9 @@
+# sealed-secrets-web behind oauth2-proxy / dex: groups are read from the forwarded ID token
+disableLoadSecrets: false
+loadSecretsAllowedGroups:
+  # alice
+  admins: []
+  # bob
+  users: [default]
+groupsTokenHeader: Authorization
+groupsClaim: groups

@@ -12,6 +12,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-image:
     runs-on: ubuntu-latest
@@ -41,19 +44,30 @@ jobs:
         # https://hub.docker.com/r/kindest/node/tags
         k8s_version: ["v1.35.8", "v1.36.4", "v1.37.0"]
         format: [ "yaml", "json" ]
+    env:
+      # settings of testdata/e2e/dex/setup.sh (same setup as ./run-local.sh)
+      KIND_CLUSTER: e2e
+      KIND_NODE_IMAGE: kindest/node:${{ matrix.k8s_version }}
+      # the tests access sealed-secrets-web on http://localhost
+      APP_PORT: "80"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install kind with registry
-        uses: bakito/kind-with-registry-action@b13dc5fd599a5c774e7ca721d6e7a34f7269d2d8 # v1.0.1
+      - name: Install kind
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
-          kind_cluster_name: e2e
-          node_image: kindest/node:${{ matrix.k8s_version }}
+          install_only: true
+          version: v0.33.0
           kubectl_version: ${{ matrix.k8s_version }}
-          debug: false
+
+      - name: Install Chainsaw
+        uses: kyverno/action-install-chainsaw@1223ef75bedeb59c4e7b5455463d4316e76dff01 # v0.2.15
+
+      - name: ☸️ Create kind cluster with dex as OIDC provider
+        run: ./testdata/e2e/dex/setup.sh
 
       - name: 📥 Download image tar
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -142,3 +156,32 @@ jobs:
       - name: 👥 Run Tests group-gated secret loading (token)
         working-directory: testdata/e2e
         run: ./runTestLoadSecretsGroups.sh token
+
+      - name: 🔑 Install sealed-secrets-web behind oauth2-proxy / dex
+        run: |
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/dex/values.yaml
+
+      - name: 🔑 Run Tests dex
+        run: ./testdata/e2e/runTestDex.sh
+
+      - name: 🔑 Print logs dex
+        if: always()
+        run: |
+          for d in dex/dex dex/oauth2-proxy sealed-secrets-web/sealed-secrets-web; do
+            echo "🔑 ${d}" >> $GITHUB_STEP_SUMMARY
+            echo '```' >> $GITHUB_STEP_SUMMARY
+            kubectl logs -n ${d%/*} deployment/${d#*/} >> $GITHUB_STEP_SUMMARY 2>&1 || true
+            echo '```' >> $GITHUB_STEP_SUMMARY
+          done
+
+      - name: 🩺 Cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide || true
+          echo "--- pods not running"
+          kubectl get pods -A --field-selector=status.phase!=Running --no-headers \
+            -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name \
+            | while read -r ns name; do kubectl describe pod -n "${ns}" "${name}" || true; done
+          echo "--- events"
+          kubectl get events -A --sort-by=.lastTimestamp | tail -n 60 || true

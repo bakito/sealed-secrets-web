@@ -14,7 +14,7 @@ helm upgrade --install sealed-secrets-web chart \
 echo "Wait for service to respond"
 timeout 300s bash <<EOT
 while true; do
-  if [[ "\$(curl -s http://localhost/_health)" == "OK" ]]; then
+  if [[ "\$(curl -s ${BASE_URL:-http://localhost}/_health)" == "OK" ]]; then
     echo "Service Running"
     break
   fi
