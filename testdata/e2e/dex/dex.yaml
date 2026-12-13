@@ -103,7 +103,7 @@ spec:
       port: ${DEX_PORT}
       targetPort: https
 ---
-# alice (admins) is cluster-admin, bob (users) may only view
+# alice (admins) is cluster-admin, bob (users) may view the cluster and edit (incl. secrets) namespace bobs-domain
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -125,6 +125,26 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: view
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: oidc:users
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bobs-domain
+---
+# the edit role includes read / write access to secrets
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dex-users-edit
+  namespace: bobs-domain
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group

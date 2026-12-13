@@ -205,7 +205,7 @@ For development, we are using a local Kubernetes cluster using kind. The script 
 | User                | Password   | Group    | Cluster (RBAC) | Sealed Secrets Web                  |
 |---------------------|------------|----------|----------------|-------------------------------------|
 | `alice@example.com` | `password` | `admins` | cluster-admin  | load secrets of all namespaces      |
-| `bob@example.com`   | `password` | `users`  | view           | load secrets of namespace `default` |
+| `bob@example.com`   | `password` | `users`  | view, edit in namespace `bobs-domain` | load secrets of namespace `bobs-domain` |
 
 - `./testdata/e2e/dex/kubectl.sh alice auth whoami` runs kubectl as a dex user
 - `./testdata/e2e/dex/token.sh bob` prints an ID token, e.g. for `curl -H "Authorization: Bearer ..."`

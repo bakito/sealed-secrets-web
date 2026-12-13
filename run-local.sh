@@ -31,7 +31,7 @@ cat <<EOT
 
 ✅ sealed-secrets-web with dex login: ${PROXY_URL}   (without proxy: ${BASE_URL})
   alice@example.com / password  group admins: loads secrets of all namespaces, cluster-admin
-  bob@example.com   / password  group users:  loads secrets of namespace default, view only
+  bob@example.com   / password  group users:  loads secrets of namespace bobs-domain, edit in bobs-domain, view elsewhere
   tests:   ./testdata/e2e/runTestDex.sh
   cleanup: ./cleanup-local.sh
 EOT
