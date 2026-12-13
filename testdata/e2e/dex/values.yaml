@@ -4,6 +4,6 @@ loadSecretsAllowedGroups:
   # alice
   admins: []
   # bob
-  users: [default]
+  users: [bobs-domain]
 groupsTokenHeader: Authorization
 groupsClaim: groups
