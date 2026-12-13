@@ -1,0 +1,38 @@
+# kind cluster using dex as OIDC authentication provider. Rendered by setup.sh (envsubst).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      # dex (hostNetwork pod)
+      - containerPort: ${DEX_PORT}
+        hostPort: ${DEX_PORT}
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      # sealed-secrets-web (NodePort)
+      - containerPort: 30080
+        hostPort: ${APP_PORT}
+        listenAddress: 127.0.0.1
+        protocol: TCP
+      # oauth2-proxy in front of sealed-secrets-web (NodePort)
+      - containerPort: 30180
+        hostPort: ${PROXY_PORT}
+        listenAddress: 127.0.0.1
+        protocol: TCP
+    extraMounts:
+      # /usr/local/share/ca-certificates is mounted into the kube-apiserver pod by kubeadm
+      - hostPath: ${DEX_CERTS}/ca.crt
+        containerPath: /usr/local/share/ca-certificates/dex-ca.crt
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            oidc-issuer-url: ${DEX_ISSUER}
+            oidc-client-id: ${DEX_CLIENT_ID}
+            oidc-ca-file: /usr/local/share/ca-certificates/dex-ca.crt
+            oidc-username-claim: email
+            oidc-username-prefix: "oidc:"
+            oidc-groups-claim: groups
+            oidc-groups-prefix: "oidc:"
