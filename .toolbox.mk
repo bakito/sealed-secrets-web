@@ -24,7 +24,7 @@ TB_SEMVER ?= $(TB_LOCALBIN)/semver
 
 ## Tool Versions
 # renovate: datasource=go depName=github.com/onsi/ginkgo/v2
-TB_GINKGO_VERSION ?= v2.37.0
+TB_GINKGO_VERSION ?= v2.38.0
 # renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
 TB_GOLANGCI_LINT_VERSION ?= v2.16.0
 TB_GOLANGCI_LINT_VERSION_NUM ?= $(call STRIP_V,$(TB_GOLANGCI_LINT_VERSION))
