@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bakito/sealed-secrets-web/pkg/config"
 	"github.com/bakito/sealed-secrets-web/pkg/matcher"
@@ -48,7 +47,7 @@ var _ = Describe("Main", func() {
 			ssClient = ssclient.NewMockSealedSecretInterface(mock)
 			coreClient = core.NewMockCoreV1Interface(mock)
 			secrets = core.NewMockSecretInterface(mock)
-			router = setupRouter(coreClient, alpha1Client, cfg, nil)
+			router = setupRouter(coreClient, alpha1Client, nil, cfg, nil)
 		})
 		It("return OK on health", func() {
 			req, _ := http.NewRequest(http.MethodGet, "/_health", http.NoBody)
@@ -97,7 +96,7 @@ var _ = Describe("Main", func() {
 
 		It("list sealed secrets only for given namespaces", func() {
 			cfg.IncludeNamespaces = []string{"a", "b"}
-			router = setupRouter(coreClient, alpha1Client, cfg, nil)
+			router = setupRouter(coreClient, alpha1Client, nil, cfg, nil)
 			alpha1Client.EXPECT().SealedSecrets("a").Return(ssClient)
 			ssClient.EXPECT().List(gomock.Any(), gomock.Any()).Return(&v1alpha1.SealedSecretList{
 				Items: []v1alpha1.SealedSecret{
@@ -144,7 +143,7 @@ var _ = Describe("Main", func() {
 
 		Context("loading secrets is restricted to groups", func() {
 			get := func(path, groups string) int {
-				router = setupRouter(coreClient, alpha1Client, cfg, nil)
+				router = setupRouter(coreClient, alpha1Client, nil, cfg, nil)
 				w = httptest.NewRecorder()
 				req, _ := http.NewRequest(http.MethodGet, path, http.NoBody)
 				if groups != "" {
@@ -174,8 +173,8 @@ var _ = Describe("Main", func() {
 				ssClient.EXPECT().
 					List(gomock.Any(), gomock.Any()).
 					Return(&v1alpha1.SealedSecretList{Items: []v1alpha1.SealedSecret{
-						{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-a", Name: "a"}},
-						{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-b", Name: "b"}},
+						{Namespace: "ns-a", Name: "a"},
+						{Namespace: "ns-b", Name: "b"},
 					}}, nil)
 				Ω(get("/api/secrets", "dev")).Should(Equal(http.StatusOK))
 				Ω(w.Body.String()).Should(ContainSubstring(`"name":"a"`))
@@ -198,7 +197,7 @@ var _ = Describe("Main", func() {
 
 		It("secrets endpoints are disabled", func() {
 			cfg.DisableLoadSecrets = true
-			router = setupRouter(coreClient, alpha1Client, cfg, nil)
+			router = setupRouter(coreClient, alpha1Client, nil, cfg, nil)
 			req, _ := http.NewRequest(http.MethodGet, "/api/secrets", http.NoBody)
 			router.ServeHTTP(w, req)
 			Ω(w.Code).Should(Equal(403))

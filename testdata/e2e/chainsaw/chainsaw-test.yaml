@@ -73,3 +73,19 @@ spec:
         - assert:
             file: expected-enable-load-secrets.yaml
 ---
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: sealed-secrets-web-user-token
+spec:
+  timeouts:
+    apply: 5s
+    assert: 10s
+  steps:
+    - try:
+        - apply:
+            file: template-user-token.yaml
+        - assert:
+            file: expected-user-token.yaml
+---

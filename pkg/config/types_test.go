@@ -107,6 +107,7 @@ var _ = Describe("Types", func() {
 			Ω(cfg.GroupsHeader).Should(Equal("X-Auth-Groups"))
 			Ω(cfg.GroupsTokenHeader).Should(Equal("Authorization"))
 			Ω(cfg.GroupsClaim).Should(Equal("roles"))
+			Ω(cfg.UserTokenHeader).Should(Equal("X-Forwarded-Access-Token"))
 		})
 		It("should default the token header to off and the claim to groups", func() {
 			cfg, err = parseInternal(f)
@@ -121,6 +122,17 @@ var _ = Describe("Types", func() {
 			Ω(err).ShouldNot(HaveOccurred())
 			Ω(cfg.GroupsTokenHeader).Should(Equal("X-Forwarded-Access-Token"))
 			Ω(cfg.GroupsClaim).Should(Equal("roles"))
+		})
+		It("should default the user token header to off", func() {
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.UserTokenHeader).Should(BeEmpty())
+		})
+		It("should set the user token header from flags", func() {
+			f.userTokenHeader = new("Authorization")
+			cfg, err = parseInternal(f)
+			Ω(err).ShouldNot(HaveOccurred())
+			Ω(cfg.UserTokenHeader).Should(Equal("Authorization"))
 		})
 		It("should read the initial secrets file", func() {
 			f.initialSecretFile = &testConfigFile
@@ -276,5 +288,30 @@ var _ = Describe("MayLoadSecrets with a token", func() {
 		h := http.Header{}
 		h.Set("X-Forwarded-Groups", "admins")
 		Ω(c.MayLoadSecrets(h)).Should(BeFalse())
+	})
+})
+
+var _ = Describe("UserToken", func() {
+	DescribeTable("reads the caller's token",
+		func(header, value, expected string) {
+			cfg := Config{UserTokenHeader: header}
+			h := http.Header{}
+			h.Set("Authorization", value)
+			Ω(cfg.UserToken(h)).Should(Equal(expected))
+			Ω(cfg.MayLoadSecrets(h)).Should(Equal(header == "" || expected != ""))
+		},
+		Entry("off", "", "Bearer abc", ""),
+		Entry("bearer", "Authorization", "Bearer abc", "abc"),
+		Entry("bearer prefix is case-insensitive", "Authorization", "bearer  abc ", "abc"),
+		Entry("raw token", "Authorization", "abc", "abc"),
+		Entry("missing", "Authorization", "", ""),
+		Entry("other header", "X-Forwarded-Access-Token", "Bearer abc", ""),
+		Entry("bearer without token", "Authorization", "Bearer ", ""),
+		Entry("other scheme", "Authorization", "Basic YTpi", ""),
+	)
+
+	It("does not override disableLoadSecrets", func() {
+		cfg := Config{UserTokenHeader: "Authorization", DisableLoadSecrets: true}
+		Ω(cfg.MayLoadSecrets(http.Header{"Authorization": {"Bearer abc"}})).Should(BeFalse())
 	})
 })
