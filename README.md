@@ -54,42 +54,8 @@ helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web \
 
 #### Restrict loading of existing secrets to groups
 
-With `disableLoadSecrets=false` everyone who can reach the app can list and read secrets. To limit this to specific
-groups while everyone can still seal secrets.
-
-**Setup:** the app does not authenticate anyone. An auth proxy in front of it logs the user in and passes on the
-caller's groups, either as a header or inside the token. The app is only reachable through that proxy.
-
-```mermaid
-flowchart LR
-    U["Browser"] -->|"login (OIDC)"| P["Auth proxy<br/>(oauth2-proxy / ingress)"]
-    P -->|"validates token, then forwards<br/>groups header OR token header"| A["sealed-secrets-web"]
-    A -->|"allowed group (its namespaces)"| S["Secrets list and read: 200"]
-    A -->|"other group / no groups"| D["Secrets list and read: 403"]
-    A -->|"everyone"| K["Seal, encode/decode, validate: 200"]
-```
-
-**Decision per request** (only `/api/secrets` and `/api/secret/:namespace/:name` are restricted):
-
-```mermaid
-flowchart TD
-    R["Request"] --> D1{"disableLoadSecrets?"}
-    D1 -->|yes| X["403"]
-    D1 -->|no| D2{"loadSecretsAllowedGroups set?"}
-    D2 -->|no| OK["allowed (everyone)"]
-    D2 -->|yes| D3{"groupsTokenHeader set?"}
-    D3 -->|yes| T["groups = claim of the token"]
-    D3 -->|no| H["groups = groupsHeader value"]
-    T --> D4{"any group in the allowed list?"}
-    H --> D4
-    D4 -->|no| X
-    D4 -->|yes| D5{"group limited to namespaces?"}
-    D5 -->|no| OK2["allowed (all namespaces)"]
-    D5 -->|yes| OK3["allowed, only secrets of those namespaces"]
-```
-
-Each allowed group lists the namespaces it may load secrets from; an empty list means all namespaces. If a caller is in
-several groups, their namespaces add up.
+With `disableLoadSecrets=false`, everyone who can reach the app can list and read secrets. Use
+`loadSecretsAllowedGroups` to limit this to certain groups. Everyone can still seal, encode/decode and validate.
 
 ```yaml
 # values.yaml
@@ -100,37 +66,123 @@ loadSecretsAllowedGroups:
 groupsHeader: X-Auth-Request-Groups
 ```
 
-```sh
-helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web -f values.yaml
+> **Security:** the app does not authenticate anyone and trusts the groups it receives. It must be reachable **only**
+> through an auth proxy that overwrites or strips the groups or token header on every request. Otherwise any client can
+> send the header itself. Also block direct access to the pod, e.g. with a NetworkPolicy.
+
+To let Kubernetes RBAC decide instead, see
+[Load existing secrets with the permissions of the user](#load-existing-secrets-with-the-permissions-of-the-user).
+
+```mermaid
+flowchart LR
+    U["Browser"] -->|"login (OIDC)"| P["Auth proxy<br/>(oauth2-proxy / ingress)"]
+    P -->|"groups header<br/>or token"| A["sealed-secrets-web"]
+    A -->|"allowed group"| S["Load secrets"]
+    A -->|"other / no group"| D["403"]
 ```
 
-Instead of a groups header you can pass the token itself and let the app read the groups from its claim, so nothing
-has to be remapped in the proxy:
+**Rules**
 
-```sh
-helm upgrade --install sealed-secrets-web bakito/sealed-secrets-web -f values.yaml \
-  --set groupsTokenHeader=Authorization \
-  --set groupsClaim=groups
+- An empty namespace list means all namespaces. The namespaces of several groups add up.
+- Group names must match exactly (case-sensitive).
+- Callers without an allowed group get `403` and do not see the "Secrets" button.
+- Callers limited to namespaces only see secrets from those, and get `403` for others.
+- `disableLoadSecrets=true` disables loading for everyone.
+
+**Where the groups come from**
+
+- **Header (default):** the proxy sends a comma separated list in `groupsHeader`. For oauth2-proxy with ingress-nginx,
+  use `--set-xauthrequest` and the annotation
+  `nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-Groups`.
+- **Token:** set `groupsTokenHeader` to read the groups from a JWT; `groupsHeader` is then ignored. For oauth2-proxy, use
+  `--pass-authorization-header` with `groupsTokenHeader: Authorization`. The app does **not** verify the token signature.
+
+**Settings** (the config file uses the same names as the Helm values)
+
+| Helm value                 | Flag                            | Default              | Description                                                   |
+|----------------------------|---------------------------------|----------------------|---------------------------------------------------------------|
+| `loadSecretsAllowedGroups` | `--load-secrets-allowed-groups` | none (everyone)      | Allowed groups and their namespaces                           |
+| `groupsHeader`             | `--groups-header`               | `X-Forwarded-Groups` | Header with the groups                                        |
+| `groupsTokenHeader`        | `--groups-token-header`         | none                 | Header with the JWT                                           |
+| `groupsClaim`              | `--groups-claim`                | `groups`             | Token claim: JSON array or comma separated string, not nested |
+
+Flag format for groups: `--load-secrets-allowed-groups=platform-admins,team-foo=foo:foo-staging`
+
+#### Load existing secrets with the permissions of the user
+
+With `disableLoadSecrets=false`, existing secrets are read with the service account of the app. Use `userTokenHeader` to
+read them with the token of the logged-in user instead, so **Kubernetes RBAC decides** which secrets a user can list and
+read. Everyone can still seal, encode/decode and validate.
+
+```yaml
+# values.yaml
+disableLoadSecrets: false
+userTokenHeader: Authorization
 ```
 
-With oauth2-proxy use `--pass-authorization-header` (ID token in `Authorization: Bearer ...`) or `--pass-access-token`
-(`X-Forwarded-Access-Token`, only useful if your access token is a JWT). The claim may be a JSON array or a comma
-separated string; nested claims are not supported. When `groupsTokenHeader` is set, `groupsHeader` is ignored.
-**The token signature is not verified** by the app; it relies on the proxy having validated it.
+> **Security:** the API server verifies the token, so a forged token gives no access to secrets. The app itself still does
+> not authenticate anyone: keep it behind the auth proxy, and block direct access to the pod, e.g. with a NetworkPolicy.
 
-The same can be configured with the flags `--load-secrets-allowed-groups=platform-admins,team-foo=foo:foo-staging` (comma separated, namespaces after `=` separated by `:`) and
-`--groups-header=X-Auth-Request-Groups` (default `X-Forwarded-Groups`), `--groups-token-header=Authorization` and
-`--groups-claim=groups`, or `loadSecretsAllowedGroups` / `groupsHeader` /
-`groupsTokenHeader` / `groupsClaim` in the config file. Group names are matched exactly (case-sensitive). Callers outside the groups, or without the header,
-get `403` on `/api/secrets` and `/api/secret/:namespace/:name` and do not see the "Secrets" button. Callers of a
-namespace-limited group only see the secrets of their namespaces in the list and get `403` for other namespaces.
-`disableLoadSecrets=true` still disables loading for everyone.
+If your API server does not trust the OIDC provider, see
+[Restrict loading of existing secrets to groups](#restrict-loading-of-existing-secrets-to-groups).
 
-> **Security:** the groups header (or token) is trusted input. The app does not authenticate anyone. Only use this setting if the
-> app is reachable **exclusively** through an auth proxy that overwrites or strips the header on every incoming request (this includes the token header)
-> (for example oauth2-proxy with `--set-xauthrequest` and, on ingress-nginx,
-> `nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-Groups`). Otherwise any client can send the header
-> itself. Also restrict direct access to the pod, e.g. with a NetworkPolicy.
+```mermaid
+flowchart LR
+    U["Browser"] -->|"login (OIDC)"| P["Auth proxy<br/>(oauth2-proxy / ingress)"]
+    P -->|"user's token"| A["sealed-secrets-web"]
+    A -->|"user's token:<br/>list / read secrets"| K["Kubernetes API server<br/>(verifies token, applies RBAC)"]
+    A -->|"service account:<br/>list namespaces"| K
+```
+
+**Rules**
+
+- Callers without a token get `403` and do not see the "Secrets" button. The app never falls back to its service account.
+- Callers with a token the API server rejects (e.g. expired) get `401`.
+- Callers limited to namespaces only see secrets from those, and get `403` for others.
+- If `loadSecretsAllowedGroups` is set, it applies in addition: callers need an allowed group and the RBAC permission.
+- `disableLoadSecrets=true` disables loading for everyone.
+
+**Where the token comes from**
+
+- **ID token (recommended):** for oauth2-proxy, use `--pass-authorization-header` with `userTokenHeader: Authorization`.
+  Set `--cookie-refresh` to less than the token lifetime, otherwise loading fails with `401` once the token expired.
+- **Access token:** for oauth2-proxy, use `--pass-access-token` with `userTokenHeader: X-Forwarded-Access-Token`. This
+  only works if the access token is a JWT with the issuer and audience the API server expects.
+
+The API server must
+[trust the same OIDC provider](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#openid-connect-tokens)
+and accept the client ID (audience) of the auth proxy.
+
+**Permissions**
+
+- **Users** need `list` on `sealedsecrets` (`bitnami.com`) and `get` on `secrets`. The default roles `view` and `edit` do
+  not cover sealed secrets on their own. This adds them to `edit` and `admin`:
+
+  ```yaml
+  apiVersion: rbac.authorization.k8s.io/v1
+  kind: ClusterRole
+  metadata:
+    name: sealedsecrets-edit
+    labels:
+      rbac.authorization.k8s.io/aggregate-to-edit: "true"
+  rules:
+    - apiGroups: [bitnami.com]
+      resources: [sealedsecrets]
+      verbs: [get, list]
+  ```
+
+- **The service account** no longer gets access to `secrets` and `sealedsecrets` from the Helm chart, only `list` on
+  `namespaces` (not with `includeLocalNamespaceOnly=true`). It needs no `impersonate` permission, as the token is passed
+  through to the API server.
+
+For users who may not list sealed secrets cluster-wide, the app requests each namespace separately. This takes longer on
+clusters with many namespaces; `includeNamespaces` (flag or config file) limits the namespaces to check.
+
+**Settings** (the config file uses the same names as the Helm values)
+
+| Helm value        | Flag                  | Default                    | Description                  |
+|-------------------|-----------------------|----------------------------|------------------------------|
+| `userTokenHeader` | `--user-token-header` | none (use service account) | Header with the user's token |
 
 To render templates locally:
 
@@ -196,8 +248,11 @@ For development, we are using a local Kubernetes cluster using kind. The script 
 [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/). Run it again to rebuild and redeploy:
 
 ```sh
-./run-local.sh
+make local-run              # loading is restricted with loadSecretsAllowedGroups
+make local-run-user-token   # secrets are loaded with the token of the user (userTokenHeader)
 ```
+
+Both use the same cluster, so you can switch between the modes by running the other one.
 
 - http://localhost:4180 Sealed Secrets Web with dex login
 - http://localhost:8080 Sealed Secrets Web directly, without proxy / login
@@ -209,7 +264,7 @@ For development, we are using a local Kubernetes cluster using kind. The script 
 
 - `./testdata/e2e/dex/kubectl.sh alice auth whoami` runs kubectl as a dex user
 - `./testdata/e2e/dex/token.sh bob` prints an ID token, e.g. for `curl -H "Authorization: Bearer ..."`
-- `./testdata/e2e/runTestDex.sh` runs the e2e tests against the setup
+- `make local-test` or `make local-test-user-token` runs the e2e tests against the active mode
 
 The issuer `https://dex.127.0.0.1.nip.io:5556/dex` needs a DNS resolver that answers `nip.io` names with `127.0.0.1`
 (some routers block this as DNS rebinding).
@@ -217,7 +272,7 @@ The issuer `https://dex.127.0.0.1.nip.io:5556/dex` needs a DNS resolver that ans
 ### Cleanup
 
 ```bash
-./cleanup-local.sh
+make local-cleanup
 ```
 
 This deletes the kind cluster `e2e` (dex, oauth2-proxy, sealed-secrets and sealed-secrets-web run inside it), the

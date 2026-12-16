@@ -22,6 +22,9 @@ groupsTokenHeader: ""
 # -- Name of the token claim containing the groups, JSON array or comma separated string (empty: application default `groups`)
 groupsClaim: ""
 
+# -- Header with the caller's OIDC ID token forwarded by the auth proxy (recommended: `Authorization`). If set (and disableLoadSecrets is false), existing secrets are loaded with this token instead of the service account, so the Kubernetes RBAC of the user applies. The API server must accept the token (same OIDC provider and audience), which is often not the case for access tokens (`X-Forwarded-Access-Token`). `loadSecretsAllowedGroups` applies in addition.
+userTokenHeader: ""
+
 # -- If set to true, only successfully synced SealedSecrets will be shown in the list (filters out failed/unsynced secrets)
 showOnlySyncedSecrets: false
 

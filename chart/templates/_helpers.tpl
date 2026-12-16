@@ -102,6 +102,9 @@ Generate image args
 {{- if .Values.groupsClaim }}
 {{- $args = append $args (printf "--groups-claim=%s" .Values.groupsClaim) }}
 {{- end }}
+{{- if .Values.userTokenHeader }}
+{{- $args = append $args (printf "--user-token-header=%s" .Values.userTokenHeader) }}
+{{- end }}
 {{- if .Values.showOnlySyncedSecrets  }}
 {{- $args = append $args "--show-only-synced-secrets" }}
 {{- end }}
