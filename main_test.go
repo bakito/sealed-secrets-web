@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/bakito/sealed-secrets-web/pkg/config"
 	"github.com/bakito/sealed-secrets-web/pkg/matcher"
@@ -174,8 +173,8 @@ var _ = Describe("Main", func() {
 				ssClient.EXPECT().
 					List(gomock.Any(), gomock.Any()).
 					Return(&v1alpha1.SealedSecretList{Items: []v1alpha1.SealedSecret{
-						{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-a", Name: "a"}},
-						{ObjectMeta: metav1.ObjectMeta{Namespace: "ns-b", Name: "b"}},
+						{Namespace: "ns-a", Name: "a"},
+						{Namespace: "ns-b", Name: "b"},
 					}}, nil)
 				Ω(get("/api/secrets", "dev")).Should(Equal(http.StatusOK))
 				Ω(w.Body.String()).Should(ContainSubstring(`"name":"a"`))

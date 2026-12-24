@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -253,11 +254,14 @@ func (h *SecretsHandler) listForNamespace(ctx context.Context, ns string) ([]Sec
 	return secrets, nil
 }
 
+// ErrLoadSecretsDisabled is returned when a secret is requested although loading secrets is disabled.
+var ErrLoadSecretsDisabled = errors.New("loading secrets is disabled")
+
 // GetSecret returns a single secret by namespace and name.
 func (h *SecretsHandler) GetSecret(ctx context.Context, namespace, name string) (*corev1.Secret, error) {
-	// If loading secrets is disabled, return null
+	// If loading secrets is disabled, return an error
 	if h.disableLoadSecrets {
-		return nil, nil
+		return nil, ErrLoadSecretsDisabled
 	}
 
 	// Check if the namespace is allowed according to the filter rules

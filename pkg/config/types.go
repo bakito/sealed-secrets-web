@@ -160,7 +160,7 @@ type Config struct {
 	UseRegex               bool             `yaml:"useRegex"`
 	SealedSecrets          SealedSecrets    `yaml:"sealedSecrets"`
 	InitialSecret          string           `yaml:"initialSecret"`
-	Ctx                    context.Context  `yaml:"-"` //nolint:containedctx
+	Ctx                    context.Context  `yaml:"-"` //nolint:containedctx // carries the application context to the sealer
 }
 
 // SplitGroups splits a comma separated group list, trimming spaces and dropping empty entries.
