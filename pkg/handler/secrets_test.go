@@ -161,7 +161,7 @@ var _ = Describe("SecretsHandler", func() {
 		})
 
 		JustBeforeEach(func() {
-			handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, cfg)
+			handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, nil, cfg)
 		})
 
 		Context("when load secrets is disabled", func() {
@@ -232,7 +232,7 @@ var _ = Describe("SecretsHandler", func() {
 					{Name: "secret3", Namespace: "ns3"},
 				})
 
-				handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, cfg)
+				handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, nil, cfg)
 				result, err := handler.list(context.Background())
 				Ω(err).ShouldNot(HaveOccurred())
 				Ω(result).Should(ConsistOf(
@@ -263,7 +263,7 @@ var _ = Describe("SecretsHandler", func() {
 					{Name: "secret3", Namespace: "app-staging"},
 				})
 
-				handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, cfg)
+				handler = NewHandler(fakeClient.CoreV1(), fakeSSClient, nil, cfg)
 				result, err := handler.list(context.Background())
 				Ω(err).ShouldNot(HaveOccurred())
 				Ω(result).Should(ConsistOf(
