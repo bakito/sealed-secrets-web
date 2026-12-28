@@ -149,3 +149,15 @@ subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: Group
     name: oidc:users
+---
+# adds the sealed secrets to the edit role, so bob may list them in bobs-domain
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dex-sealedsecrets-edit
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+rules:
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets]
+    verbs: [get, list]

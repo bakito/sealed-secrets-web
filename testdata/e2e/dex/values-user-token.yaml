@@ -1,0 +1,4 @@
+# sealed-secrets-web behind oauth2-proxy / dex: secrets are loaded with the forwarded ID token of the user,
+# so only the RBAC of the cluster (see dex.yaml) decides what alice and bob may load
+disableLoadSecrets: false
+userTokenHeader: Authorization

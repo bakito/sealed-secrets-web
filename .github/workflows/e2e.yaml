@@ -168,6 +168,14 @@ jobs:
       - name: 🔑 Run Tests dex
         run: ./testdata/e2e/runTestDex.sh
 
+      - name: 🪪 Install sealed-secrets-web loading secrets with the user's token
+        run: |
+          helm delete sealed-secrets-web --namespace sealed-secrets-web --wait
+          ./testdata/e2e/installSealedSecretsWebChart.sh ${{ matrix.format }} "" -f testdata/e2e/dex/values-user-token.yaml
+
+      - name: 🪪 Run Tests dex with the user's token
+        run: ./testdata/e2e/runTestDex.sh user-token
+
       - name: 🔑 Print logs dex
         if: always()
         run: |

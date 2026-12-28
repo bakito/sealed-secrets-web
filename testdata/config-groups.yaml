@@ -4,3 +4,4 @@ loadSecretsAllowedGroups:
 groupsHeader: X-Auth-Groups
 groupsTokenHeader: Authorization
 groupsClaim: roles
+userTokenHeader: X-Forwarded-Access-Token

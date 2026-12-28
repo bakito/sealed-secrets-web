@@ -72,6 +72,7 @@ helm install my-sealed-secrets-web bakito/sealed-secrets-web --version 3.1.9
 | serviceAccount.name | string | `"sealed-secrets-web"` | The name of the service account to use. |
 | showOnlySyncedSecrets | bool | `false` | If set to true, only successfully synced SealedSecrets will be shown in the list (filters out failed/unsynced secrets) |
 | tolerations | list | `[]` | [Tolerations] for use with node taints |
+| userTokenHeader | string | `""` | Header with the caller's OIDC ID token forwarded by the auth proxy (recommended: `Authorization`). If set (and disableLoadSecrets is false), existing secrets are loaded with this token instead of the service account, so the Kubernetes RBAC of the user applies. The API server must accept the token (same OIDC provider and audience), which is often not the case for access tokens (`X-Forwarded-Access-Token`). `loadSecretsAllowedGroups` applies in addition. |
 | volumeMounts | list | `[]` | Additional volumeMounts to the image updater main container |
 | volumes | list | `[]` | Additional volumes to the image updater pod |
 | webContext | string | `nil` | The context the application is running on. (for example, if it is served via a reverse proxy) |

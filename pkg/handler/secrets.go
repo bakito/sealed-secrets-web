@@ -11,7 +11,9 @@ import (
 
 	ssclient "github.com/bitnami/sealed-secrets/pkg/client/clientset/versioned/typed/sealedsecrets/v1alpha1"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -21,6 +23,9 @@ import (
 
 	"github.com/bakito/sealed-secrets-web/pkg/config"
 )
+
+// maxParallelLists limits the parallel requests when listing namespace by namespace with the caller's identity.
+const maxParallelLists = 10
 
 // BuildClients builds the Kubernetes clients
 // This function creates two clients: one for standard Kubernetes resources and one for Sealed Secrets.
@@ -58,6 +63,9 @@ func BuildClients(
 type SecretsHandler struct {
 	coreClient         typedv1.CoreV1Interface           // Client for standard Kubernetes resources
 	ssclient           ssclient.BitnamiV1alpha1Interface // Client for Sealed Secrets
+	nsClient           typedv1.CoreV1Interface           // Client to discover namespaces, always the app's own identity
+	userClients        UserClients                       // Creates clients with the caller's token (nil: use the app's own identity)
+	asUser             bool                              // Whether coreClient and ssclient use the caller's identity
 	disableLoadSecrets bool                              // Flag whether secrets can be loaded
 	includeNamespaces  map[string]bool                   // Map for quick checking if a namespace is included
 	config             *config.Config                    // General configuration
@@ -67,6 +75,7 @@ type SecretsHandler struct {
 func NewHandler(
 	coreClient typedv1.CoreV1Interface,
 	ssCl ssclient.BitnamiV1alpha1Interface,
+	userClients UserClients,
 	cfg *config.Config,
 ) *SecretsHandler {
 	// Create a map for quick lookups of included namespaces
@@ -79,10 +88,45 @@ func NewHandler(
 	return &SecretsHandler{
 		ssclient:           ssCl,
 		coreClient:         coreClient,
+		nsClient:           coreClient,
+		userClients:        userClients,
 		disableLoadSecrets: cfg.DisableLoadSecrets,
 		includeNamespaces:  inMap,
 		config:             cfg,
 	}
+}
+
+// forCaller returns the handler to load secrets for the caller: with the caller's identity if configured,
+// otherwise with the identity of the app.
+func (h *SecretsHandler) forCaller(header http.Header) (*SecretsHandler, error) {
+	if h.config.UserTokenHeader == "" {
+		return h, nil
+	}
+	if h.userClients == nil {
+		return nil, errors.New("clients for the caller's token are not available")
+	}
+	coreClient, ssCl, err := h.userClients(h.config.UserToken(header))
+	if err != nil {
+		return nil, err
+	}
+	user := *h
+	user.coreClient = coreClient
+	user.ssclient = ssCl
+	user.asUser = true
+	return &user, nil
+}
+
+// errorStatus returns the http status for an error while loading secrets.
+func (h *SecretsHandler) errorStatus(err error) int {
+	if h.asUser {
+		switch {
+		case apierrors.IsUnauthorized(err):
+			return http.StatusUnauthorized
+		case apierrors.IsForbidden(err):
+			return http.StatusForbidden
+		}
+	}
+	return http.StatusInternalServerError
 }
 
 // NamespacesMatch checks if a namespace is allowed according to the filter rules.
@@ -163,12 +207,9 @@ func (h *SecretsHandler) list(ctx context.Context) ([]Secret, error) {
 
 		// If no inclusion rules are defined, gather all available namespaces
 		if len(h.config.IncludeNamespaces) == 0 || h.config.UseRegex {
-			nsList, err := h.coreClient.Namespaces().List(ctx, metav1.ListOptions{})
-			if err != nil {
+			var err error
+			if nsNameList, err = h.allNamespaces(ctx); err != nil {
 				return nil, err
-			}
-			for _, namespace := range nsList.Items {
-				nsNameList = append(nsNameList, namespace.Name)
 			}
 		} else {
 			nsNameList = h.config.IncludeNamespaces
@@ -177,20 +218,28 @@ func (h *SecretsHandler) list(ctx context.Context) ([]Secret, error) {
 		matchedNamespaces := h.NamespacesMatch(nsNameList)
 
 		// Get secrets for all matching namespaces
+		var namespaces []string
 		for ns, v := range matchedNamespaces {
-			if !v {
-				continue
+			if v {
+				namespaces = append(namespaces, ns)
 			}
-			list, err := h.listForNamespace(ctx, ns)
-			if err != nil {
-				return nil, err
-			}
-			secrets = append(secrets, list...)
 		}
+		list, err := h.listForNamespaces(ctx, namespaces)
+		if err != nil {
+			return nil, err
+		}
+		secrets = append(secrets, list...)
 	} else {
 		// If no filters are specified, list all secrets in all namespaces
 		// Empty string ("") means "all namespaces"
 		list, err := h.listForNamespace(ctx, "")
+		if h.asUser && apierrors.IsForbidden(err) {
+			// The caller may not list all namespaces at once, but may have access to some of them
+			var namespaces []string
+			if namespaces, err = h.allNamespaces(ctx); err == nil {
+				list, err = h.listForNamespaces(ctx, namespaces)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -207,6 +256,49 @@ func (h *SecretsHandler) list(ctx context.Context) ([]Secret, error) {
 	})
 
 	return secrets, nil
+}
+
+// allNamespaces returns the names of all namespaces. They are read with the identity of the app, as callers with access
+// to single namespaces usually may not list them.
+func (h *SecretsHandler) allNamespaces(ctx context.Context) ([]string, error) {
+	nsList, err := h.nsClient.Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		// Not the caller's fault: hide the api status, so it is not reported as missing permission of the caller
+		return nil, fmt.Errorf("could not list namespaces: %s", err.Error())
+	}
+	names := make([]string, 0, len(nsList.Items))
+	for _, namespace := range nsList.Items {
+		names = append(names, namespace.Name)
+	}
+	return names, nil
+}
+
+// listForNamespaces retrieves the Sealed Secrets of the given namespaces. With the caller's identity, namespaces the
+// caller has no access to are skipped.
+func (h *SecretsHandler) listForNamespaces(ctx context.Context, namespaces []string) ([]Secret, error) {
+	lists := make([][]Secret, len(namespaces))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(1)
+	if h.asUser {
+		g.SetLimit(maxParallelLists)
+	}
+	for i, ns := range namespaces {
+		g.Go(func() error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			list, err := h.listForNamespace(ctx, ns)
+			if h.asUser && apierrors.IsForbidden(err) {
+				return nil
+			}
+			lists[i] = list
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return slices.Concat(lists...), nil
 }
 
 // listForNamespace retrieves all Sealed Secrets in a specific namespace.
@@ -300,12 +392,20 @@ func (h *SecretsHandler) AllSecrets(c *gin.Context) {
 		return
 	}
 
+	// Use the identity of the caller, if configured
+	caller, err := h.forCaller(c.Request.Header)
+	if err != nil {
+		log.Printf("Error in %s: %v\n", Sanitize(c.FullPath()), err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	// Retrieve secrets
-	sec, err := h.list(c)
+	sec, err := caller.list(c.Request.Context())
 	if err != nil {
 		// Log error and return it to the client
 		log.Printf("Error in %s: %v\n", Sanitize(c.FullPath()), err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(caller.errorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
@@ -336,12 +436,20 @@ func (h *SecretsHandler) Secret(c *gin.Context) {
 	namespace := Sanitize(c.Param("namespace"))
 	name := Sanitize(c.Param("name"))
 
+	// Use the identity of the caller, if configured
+	caller, err := h.forCaller(c.Request.Header)
+	if err != nil {
+		log.Printf("Error in %s: %v\n", Sanitize(c.FullPath()), err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	// Retrieve the secret
-	secret, err := h.GetSecret(c, namespace, name)
+	secret, err := caller.GetSecret(c.Request.Context(), namespace, name)
 	if err != nil {
 		// Log error and return it to the client
 		log.Printf("Error in %s: %v\n", Sanitize(c.FullPath()), err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(caller.errorStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 

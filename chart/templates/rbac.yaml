@@ -1,5 +1,9 @@
 {{ if .Values.rbac.create }}
-{{- if or (eq (.Values.disableLoadSecrets | toString) "false") (.Values.sealedSecrets.serviceName) }}
+{{- $loadSecrets := eq (.Values.disableLoadSecrets | toString) "false" }}
+{{- /* with userTokenHeader secrets are loaded with the token of the user, the service account only discovers namespaces */}}
+{{- $loadAsApp := and $loadSecrets (not .Values.userTokenHeader) }}
+{{- $listNamespaces := and $loadSecrets .Values.userTokenHeader (not .Values.includeLocalNamespaceOnly) }}
+{{- if or $loadAsApp $listNamespaces .Values.sealedSecrets.serviceName }}
 apiVersion: rbac.authorization.k8s.io/v1
 {{- if .Values.includeLocalNamespaceOnly }}
 kind: Role
@@ -14,7 +18,7 @@ metadata:
   labels:
     {{- include "sealed-secrets-web.labels" . | nindent 4 }}
 rules:
-{{- if eq (.Values.disableLoadSecrets | toString) "false" }}
+{{- if $loadAsApp }}
   - apiGroups:
       - bitnami.com
     resources:
@@ -28,6 +32,14 @@ rules:
       - secrets
     verbs:
       - get
+{{- end }}
+{{- if $listNamespaces }}
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+    verbs:
+      - list
 {{- end }}
 {{- if .Values.sealedSecrets.serviceName }}
   - apiGroups:

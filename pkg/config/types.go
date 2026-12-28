@@ -34,6 +34,7 @@ func parseInternal(f *flags) (*Config, error) {
 		GroupsHeader:          *f.groupsHeader,
 		GroupsTokenHeader:     *f.groupsTokenHeader,
 		GroupsClaim:           *f.groupsClaim,
+		UserTokenHeader:       *f.userTokenHeader,
 	}
 
 	if *f.loadSecretsAllowedGroups != "" {
@@ -151,8 +152,11 @@ type Config struct {
 	GroupsHeader string `yaml:"groupsHeader"`
 	// GroupsTokenHeader, if set, names the header carrying a JWT (e.g. Authorization or X-Forwarded-Access-Token)
 	// forwarded by a trusted auth proxy; groups are then read from its GroupsClaim instead of GroupsHeader.
-	GroupsTokenHeader      string           `yaml:"groupsTokenHeader"`
-	GroupsClaim            string           `yaml:"groupsClaim"`
+	GroupsTokenHeader string `yaml:"groupsTokenHeader"`
+	GroupsClaim       string `yaml:"groupsClaim"`
+	// UserTokenHeader, if set, names the header carrying the caller's token (e.g. Authorization). Existing secrets are
+	// then loaded with this token instead of the service account, so Kubernetes RBAC decides what the caller may load.
+	UserTokenHeader        string           `yaml:"userTokenHeader"`
 	IncludeNamespaces      []string         `yaml:"includeNamespaces"`
 	ExcludeNamespaces      []string         `yaml:"excludeNamespaces"`
 	IncludeNamespacesRegex []*regexp.Regexp `yaml:"-"`
@@ -208,8 +212,9 @@ func (a LoadAccess) Allows(namespace string) bool {
 
 // LoadAccess returns what the caller (identified by the groups header or token) may load. No allowed groups
 // configured means everyone, unless loading is disabled globally. Several matching groups add up.
+// If secrets are loaded with the caller's token, a caller without token may load nothing.
 func (c *Config) LoadAccess(h http.Header) LoadAccess {
-	if c.DisableLoadSecrets {
+	if c.DisableLoadSecrets || (c.UserTokenHeader != "" && c.UserToken(h) == "") {
 		return LoadAccess{}
 	}
 	if len(c.LoadSecretsAllowedGroups) == 0 {
@@ -259,6 +264,7 @@ type flags struct {
 	groupsHeader                  *string
 	groupsTokenHeader             *string
 	groupsClaim                   *string
+	userTokenHeader               *string
 	enableWebLogs                 *bool
 	includeNamespaces             *string
 	excludeNamespaces             *string
@@ -306,6 +312,11 @@ func newFlags() *flags {
 			"groups-claim",
 			"groups",
 			"Name of the token claim containing the groups (array or comma separated string)",
+		),
+		userTokenHeader: flag.String(
+			"user-token-header",
+			"",
+			"Header with the caller's token (e.g. Authorization); if set, existing secrets are loaded with this token instead of the service account, so Kubernetes RBAC applies. The API server must accept the token",
 		),
 		enableWebLogs: flag.Bool("enable-web-logs", false, "Enable web logs"),
 		includeNamespaces: flag.String(

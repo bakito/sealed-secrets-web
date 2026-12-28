@@ -62,18 +62,23 @@ func main() {
 	if err != nil {
 		log.Fatalf("Could build k8s clients:%v", err.Error())
 	}
+	userClients, err := handler.BuildUserClients(clientConfig, cfg)
+	if err != nil {
+		log.Fatalf("Could not build k8s clients for user tokens: %s", err.Error())
+	}
 	sealer, err := seal.NewAPISealer(cfg.Ctx, cfg.SealedSecrets, cfg.SealedSecrets.CertRefreshInterval)
 	if err != nil {
 		log.Fatalf("Setup sealer: %s", err.Error())
 	}
 
 	log.Printf("Running sealed secrets web (%s) on port %d", version.Version, cfg.Web.Port)
-	_ = setupRouter(coreClient, ssc, cfg, sealer).Run(fmt.Sprintf(":%d", cfg.Web.Port))
+	_ = setupRouter(coreClient, ssc, userClients, cfg, sealer).Run(fmt.Sprintf(":%d", cfg.Web.Port))
 }
 
 func setupRouter(
 	coreClient corev1.CoreV1Interface,
 	ssClient ssclient.BitnamiV1alpha1Interface,
+	userClients handler.UserClients,
 	cfg *config.Config,
 	sealer seal.Sealer,
 ) *gin.Engine {
@@ -82,7 +87,7 @@ func setupRouter(
 		log.Fatalf("Could not render the index html template: %s", err.Error())
 	}
 
-	sHandler := handler.NewHandler(coreClient, ssClient, cfg)
+	sHandler := handler.NewHandler(coreClient, ssClient, userClients, cfg)
 
 	r := gin.New()
 	r.Use(gin.Recovery())

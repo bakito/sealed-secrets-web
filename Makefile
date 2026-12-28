@@ -79,3 +79,28 @@ helm-template:
 
 helm-chainsaw:
 	./testdata/e2e/chainsaw/run.sh
+
+# Local kind cluster with dex login: loading secrets is restricted with loadSecretsAllowedGroups
+.PHONY: local-run
+local-run:
+	DEX_VALUES=values.yaml ./run-local.sh
+
+# Local kind cluster with dex login: secrets are loaded with the token of the user (cluster RBAC)
+.PHONY: local-run-user-token
+local-run-user-token:
+	DEX_VALUES=values-user-token.yaml ./run-local.sh
+
+# Run the dex e2e tests against 'make local-run'
+.PHONY: local-test
+local-test:
+	./testdata/e2e/runTestDex.sh groups
+
+# Run the dex e2e tests against 'make local-run-user-token'
+.PHONY: local-test-user-token
+local-test-user-token:
+	./testdata/e2e/runTestDex.sh user-token
+
+# Delete the local kind cluster and the generated files
+.PHONY: local-cleanup
+local-cleanup:
+	./cleanup-local.sh
