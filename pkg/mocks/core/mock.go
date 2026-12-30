@@ -367,6 +367,21 @@ func (mr *MockSecretInterfaceMockRecorder) DeleteCollection(ctx, opts, listOpts 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteCollection", reflect.TypeOf((*MockSecretInterface)(nil).DeleteCollection), ctx, opts, listOpts)
 }
 
+// DeleteWithResult mocks base method.
+func (m *MockSecretInterface) DeleteWithResult(ctx context.Context, name string, opts v10.DeleteOptions) (v10.APIResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWithResult", ctx, name, opts)
+	ret0, _ := ret[0].(v10.APIResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteWithResult indicates an expected call of DeleteWithResult.
+func (mr *MockSecretInterfaceMockRecorder) DeleteWithResult(ctx, name, opts any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWithResult", reflect.TypeOf((*MockSecretInterface)(nil).DeleteWithResult), ctx, name, opts)
+}
+
 // Get mocks base method.
 func (m *MockSecretInterface) Get(ctx context.Context, name string, opts v10.GetOptions) (*v1.Secret, error) {
 	m.ctrl.T.Helper()
