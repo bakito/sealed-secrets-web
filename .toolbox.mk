@@ -31,7 +31,7 @@ TB_GOLANGCI_LINT_VERSION_NUM ?= $(call STRIP_V,$(TB_GOLANGCI_LINT_VERSION))
 # renovate: datasource=go depName=github.com/goreleaser/goreleaser/v2
 TB_GORELEASER_VERSION ?= v2.20.6
 # renovate: datasource=go depName=github.com/norwoodj/helm-docs/cmd/helm-docs
-TB_HELM_DOCS_VERSION ?= v1.16.0
+TB_HELM_DOCS_VERSION ?= v1.16.1
 # renovate: datasource=go depName=github.com/uber-go/mock
 TB_MOCKGEN_VERSION ?= v0.6.0
 # renovate: datasource=go depName=github.com/bakito/semver
