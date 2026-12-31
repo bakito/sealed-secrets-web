@@ -154,6 +154,9 @@ linters:
       - linters:
           - forcetypeassert
         path: _test\.go$
+    paths:
+      # Go files shipped within npm packages are not part of this project
+      - node_modules
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
@@ -175,3 +178,6 @@ formatters:
       max-len: 128
       tab-len: 4
       reformat-tags: false
+  exclusions:
+    paths:
+      - node_modules
